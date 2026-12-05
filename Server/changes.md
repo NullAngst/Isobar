@@ -1,5 +1,11 @@
 # Server changes
 
+2026.12.05 - Version bump
+
+* No server changes. The relay version moves to 1.9.0 to match the app, since the server image workflow checks the tag against both.
+
+Reasons for changes: the app's 1.9.0 release fixes the Outlooks tabs.
+
 2026.11.23 - Geocoder first start
 
 * Geocoding image: the first start now logs each step (unpacking, the database size, the record check and how long it took, then serving) instead of going quiet after the checksum line.

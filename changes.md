@@ -1,5 +1,16 @@
 # Changes
 
+2026.12.05 - Outlooks fix
+
+* Outlook tabs now go by the date each outlook covers instead of SPC's day number, one tab per date, oldest first. Before, the tabs could read "Today, Today, Sun, Today, Sun" because SPC's numbered files don't all update at once: right after 06Z the new Day 1 and yesterday's Day 2 cover the same date, and the Day 4-8 files can lag a day or more.
+* When two outlooks cover the same date, the most recently issued one gets the tab. An outlook whose period already ended is dropped.
+* The outlook panel shows when SPC issued the outlook on screen, in red with "over a day old" when the file is past 30 hours.
+* The Now view's risk chip and the 10-day list pick their outlook the same way, so a lagging file can't stand in for a newer one.
+* A Day 4-8 file with no areas used to have no times at all, so its tab date was guessed from the clock. It now takes its dates from the other Day 4-8 files, which come out as one issuance.
+* The version moves to 1.9.0, along with the server relay, since the server image workflow checks both.
+
+Reasons for changes: the Outlooks tabs showed "Today" three times and Sunday twice, each with a different map.
+
 2026.11.24 - Documentation
 
 * No app changes. The README now opens with screenshots of the Now, Forecast and Outlooks views (Android, dark theme, Atlanta, Georgia), stored under docs/screenshots/.

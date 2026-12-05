@@ -65,6 +65,27 @@ class Outlooks(unittest.TestCase):
         }
         self.assertEqual(sources._prob_at(35, -84, outlook), {"pct": 15, "intensity": "CIG2"})
 
+    def test_point_carries_issue_and_dates_empty_day4_8(self):
+        def fake(day, kind):
+            empty = {"day": day, "kind": kind, "valid": None, "expire": None, "issue": None,
+                     "features": [], "intensity": []}
+            if day == 6 and kind == "prob":
+                props = {"label": "0.15", "valid": "2026-12-07T12:00:00+00:00",
+                         "expire": "2026-12-08T12:00:00+00:00", "issue": "2026-12-02T09:00:00+00:00"}
+                return dict(empty, valid=props["valid"], expire=props["expire"], issue=props["issue"],
+                            features=[{"geometry": SQUARE, "properties": props}])
+            return empty
+
+        with mock.patch.object(sources, "spc_outlook", side_effect=fake):
+            days = sources.spc_point(35.0, -84.0)
+        d4, d6, d8 = days[3], days[5], days[7]
+        self.assertEqual(d6["issue"], "2026-12-02T09:00:00+00:00")
+        self.assertEqual(d6["probs"]["prob"]["pct"], 15)
+        self.assertEqual(d4["valid"], "2026-12-05T12:00:00+00:00")
+        self.assertEqual(d8["expire"], "2026-12-10T12:00:00+00:00")
+        self.assertEqual(d8["issue"], d6["issue"])
+        self.assertNotIn("valid", days[0])
+
 
 class Geocode(unittest.TestCase):
     def test_missing_region_and_coordinates(self):
