@@ -2,7 +2,7 @@
 
 import { state, api, on, el, openExternal, toast, esc } from './core.js';
 import { createMap, applyBasemap, setBorders, locationMarker } from './basemap.js';
-import { wallNow, dayShort, dateShort, instant, SPC_COLORS, localDate } from './util.js';
+import { wallNow, dayShort, dateShort, instant, SPC_COLORS, spcDate, spcByDate } from './util.js';
 import { uiIcon } from './icons.js';
 
 const KINDS = {
@@ -37,29 +37,39 @@ const cache = new Map();
 
 const kindsFor = (d) => (d <= 2 ? ['cat', 'torn', 'wind', 'hail'] : d === 3 ? ['cat', 'prob'] : ['prob']);
 
-function dayDate(d) {
-  // Each outlook day starts at 12Z, which is morning of that date in US zones.
-  // Day 1 is dated by its valid time too: just after midnight it's still
-  // yesterday's outlook until SPC issues the new one at 06Z.
-  const info = state.spc && state.spc[d - 1];
-  if (info && info.valid) {
-    const t = new Date(info.valid);
-    if (!Number.isNaN(t.getTime())) return new Date(t.getTime() + state.offset * 1000);
-  }
-  return new Date(wallNow().getTime() + (d - 1) * 86400000);
+// Tabs follow the dates the outlooks cover, not SPC's day numbers, since the
+// numbered files don't all update at once (see spcByDate). Each tab keeps the
+// SPC day number of the outlook it shows, which is what the files are named by.
+function tabList() {
+  const days = state.spc && state.spc.length
+    ? state.spc
+    : Array.from({ length: 8 }, (_, i) => ({ day: i + 1 }));
+  return spcByDate(days).map(({ date, entry }) => ({ d: entry.day, date, info: state.spc ? entry : null }));
+}
+
+function dayInfo(d) {
+  return (state.spc && state.spc.find((e) => e.day === d)) || null;
+}
+
+function tabName(date) {
+  const today = wallNow().toISOString().slice(0, 10);
+  if (date === today) return 'Today';
+  // The previous outlook day runs until 12Z, so it's still live overnight.
+  if (date < today) return 'Overnight';
+  return dayShort(new Date(`${date}T12:00:00Z`));
 }
 
 function dayName(d) {
-  const info = state.spc && state.spc[d - 1];
-  const today = wallNow().toISOString().slice(0, 10);
-  if (info && info.valid) {
-    const date = localDate(info.valid);
-    if (date === today) return 'Today';
-    if (date < today) return 'Overnight';
-  } else if (d === 1) {
-    return 'Today';
-  }
-  return dayShort(dayDate(d));
+  const info = dayInfo(d);
+  return tabName(spcDate(info || { day: d }));
+}
+
+// Keep the selection on a tab that exists; the list changes as SPC updates.
+function syncDay(list) {
+  if (!list.length || list.some((t) => t.d === day)) return false;
+  day = list[0].d;
+  if (!kindsFor(day).includes(kind)) kind = kindsFor(day)[0];
+  return true;
 }
 
 function labelText(label) {
@@ -125,9 +135,16 @@ async function draw() {
     }).addTo(map)
     : null;
 
-  ui.status.textContent = o.features.length
+  ui.status.replaceChildren(o.features.length
     ? `Valid ${instant(o.valid, true)} to ${instant(o.expire, true)}`
-    : 'No areas outlined for this day';
+    : 'No areas outlined for this day');
+  const issued = o.issue ? new Date(o.issue).getTime() : NaN;
+  if (!Number.isNaN(issued)) {
+    // Each outlook is reissued at least daily, so past 30 hours SPC's file is lagging.
+    const old = Date.now() - issued > 30 * 3600000;
+    ui.status.append(el('br'), el('span', { class: old ? 'stale' : '' },
+      `Issued ${instant(o.issue, true)}${old ? ', over a day old' : ''}`));
+  }
   renderLegend(o, k);
   renderSummary();
 }
@@ -156,21 +173,20 @@ function sortKey(label) {
 }
 
 function renderTabs() {
-  ui.days.replaceChildren(...Array.from({ length: 8 }, (_, i) => {
-    const d = i + 1;
-    const date = dayDate(d);
-    const info = state.spc && state.spc[i];
+  const list = tabList();
+  const moved = syncDay(list);
+  ui.days.replaceChildren(...list.map(({ d, date, info }) => {
     const cat = info && info.category;
     const prob = info && info.probs && info.probs.prob;
     let dot = null;
     if (cat && cat.level >= 1) dot = SPC_COLORS[cat.label];
     else if (d >= 4 && prob && prob.pct >= 15) dot = PROB_COLORS.ext[prob.pct >= 30 ? '0.30' : '0.15'];
     return el('button', {
-      class: 'day-tab', 'aria-pressed': String(d === day), title: `Day ${d}`,
+      class: 'day-tab', 'aria-pressed': String(d === day), title: `SPC Day ${d} outlook`,
       onclick: () => { day = d; if (!kindsFor(d).includes(kind)) kind = kindsFor(d)[0]; renderTabs(); draw(); },
     },
-    el('span', { class: 'day-tab-name' }, dayName(d)),
-    el('span', { class: 'day-tab-date' }, dateShort(date)),
+    el('span', { class: 'day-tab-name' }, tabName(date)),
+    el('span', { class: 'day-tab-date' }, dateShort(new Date(`${date}T12:00:00Z`))),
     dot ? el('span', { class: 'day-tab-dot', style: `background:${dot}` }) : el('span', { class: 'day-tab-dot none' }));
   }));
   ui.kinds.replaceChildren(...kindsFor(day).map((k) => el('button', {
@@ -178,12 +194,13 @@ function renderTabs() {
     onclick: () => { kind = k; renderTabs(); draw(); },
   }, KINDS[k])));
   ui.kinds.hidden = kindsFor(day).length < 2;
+  return moved;
 }
 
 function headLabel() {
   if (!ui.headText) return;
   const name = dayName(day);
-  const info = state.spc && state.spc[day - 1];
+  const info = dayInfo(day);
   const cat = info && info.category;
   ui.headText.textContent = cat
     ? `${name}: ${cat.level === 0 ? 'thunderstorms' : `${cat.name.toLowerCase()} risk`}`
@@ -202,7 +219,7 @@ function renderSummary() {
     box.append(el('p', { class: 'muted' }, 'SPC outlooks cover the United States only.'));
     return;
   }
-  const info = state.spc && state.spc[day - 1];
+  const info = dayInfo(day);
   if (!info) {
     box.append(el('p', { class: 'muted' }, 'Checking your location'));
     return;
@@ -278,7 +295,10 @@ export function initOutlooks(container) {
     renderSummary();
     renderTabs();
   });
-  on('spc', () => { renderTabs(); renderSummary(); });
+  on('spc', () => {
+    if (renderTabs() && root && !root.hidden) draw();
+    renderSummary();
+  });
   on('settings', (patch) => {
     if ('basemap' in patch || 'theme' in patch || 'carto_key' in patch) applyBasemap(map);
     if ('clock' in patch) draw();

@@ -832,15 +832,39 @@ def spc_point(lat, lon):
         cat = results.get((day, "cat"))
         if cat:
             entry["category"] = _cat_at(lat, lon, cat)
-            entry["valid"], entry["expire"] = cat["valid"], cat["expire"]
+            if cat["valid"]:
+                entry["valid"], entry["expire"], entry["issue"] = cat["valid"], cat["expire"], cat["issue"]
         for kind in ("torn", "wind", "hail", "prob"):
             outlook = results.get((day, kind))
             if outlook and outlook["features"]:
                 entry["probs"][kind] = _prob_at(lat, lon, outlook)
-                entry.setdefault("valid", outlook["valid"])
-                entry.setdefault("expire", outlook["expire"])
+                if not entry.get("valid"):
+                    entry["valid"], entry["expire"], entry["issue"] = outlook["valid"], outlook["expire"], outlook["issue"]
         days.append(entry)
+    _date_day4_8(days)
     return days
+
+
+def _date_day4_8(days):
+    """A Day 4-8 file with no areas carries no times. The five come out as one
+    issuance, so date the empty ones from a sibling that has times. Without
+    this the app guesses from the clock, which goes wrong whenever SPC's
+    Day 4-8 files lag behind."""
+    ref = next((d for d in days[3:] if d.get("valid") and d.get("expire")), None)
+    if not ref:
+        return
+    try:
+        valid = datetime.fromisoformat(ref["valid"])
+        expire = datetime.fromisoformat(ref["expire"])
+    except (TypeError, ValueError):
+        return
+    for d in days[3:]:
+        if d.get("valid"):
+            continue
+        shift = timedelta(days=d["day"] - ref["day"])
+        d["valid"] = (valid + shift).isoformat()
+        d["expire"] = (expire + shift).isoformat()
+        d["issue"] = ref.get("issue")
 
 
 # ---------------------------------------------------------------- watches / warnings

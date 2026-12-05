@@ -675,7 +675,7 @@ input[type="range"] { accent-color: var(--accent); }
 
 /* ------------------------------------------------------------------ 1.5.0 additions */
 
-.updated.stale, .frame-label.stale { color: var(--warn); }
+.updated.stale, .frame-label.stale, .hint .stale { color: var(--warn); }
 .badge.badge-critical { background: #ff1f1f; color: #fff; animation: pulse-bg 1.6s ease-in-out infinite; }
 @keyframes pulse-bg { 50% { box-shadow: 0 0 0 4px rgba(255, 31, 31, 0.3); } }
 

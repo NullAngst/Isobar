@@ -314,14 +314,63 @@ function isoDate(date, tz) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-// The SPC point entry whose outlook day starts on this local date. SPC days run
-// 12Z to 12Z, so between local midnight and the new Day 1 at 06Z, "today" is
-// Day 2. Falls back to position when the outlook has no valid time.
+const DAY_MS = 86400000;
+const HOUR_MS = 3600000;
+const utcDate = (ms) => new Date(ms).toISOString().slice(0, 10);
+const timeOf = (iso) => {
+  const t = iso ? new Date(iso).getTime() : NaN;
+  return Number.isNaN(t) ? null : t;
+};
+
+// The date (YYYY-MM-DD) an SPC outlook covers. Outlook days run 12Z to 12Z, so
+// the date is the one the period starts on, which is the US morning it covers.
+// Late Day 1 issuances start later (16Z, 20Z, 01Z) but still end at 12Z, so the
+// end time decides. With no times at all (a file with no areas), it's a guess
+// from the clock: Day 1 and 2 roll over around 06Z, Day 4-8 around 09Z.
+export function spcDate(entry) {
+  const expire = timeOf(entry.expire);
+  if (expire !== null) return utcDate(expire - DAY_MS);
+  const valid = timeOf(entry.valid);
+  if (valid !== null) return utcDate(valid - 12 * HOUR_MS);
+  const lag = entry.day >= 4 ? 9 : 6;
+  return utcDate(Date.now() - lag * HOUR_MS + (entry.day - 1) * DAY_MS);
+}
+
+// SPC point entries, one per date, oldest date first. SPC's files don't all
+// update together: after 06Z the new Day 1 and yesterday's Day 2 cover the same
+// date for an hour or two, and the Day 4-8 files can lag by days. So outlooks
+// are matched by the date they cover, the newest issue wins a date, and
+// outlooks that already ended are dropped.
+export function spcByDate(days) {
+  const now = Date.now();
+  const best = new Map();
+  for (const entry of days || []) {
+    const expire = timeOf(entry.expire);
+    if (expire !== null && expire <= now) continue;
+    const date = spcDate(entry);
+    const have = best.get(date);
+    if (!have || newerSpc(entry, have)) best.set(date, entry);
+  }
+  return [...best.entries()]
+    .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+    .map(([date, entry]) => ({ date, entry }));
+}
+
+function newerSpc(a, b) {
+  const ia = timeOf(a.issue);
+  const ib = timeOf(b.issue);
+  if (ia !== null && ib !== null && ia !== ib) return ia > ib;
+  return a.day < b.day;
+}
+
+// The SPC point entry covering this local date. Between local midnight and the
+// new Day 1 at 06Z, "today" is still yesterday's Day 2. Falls back to position
+// when no outlook has times.
 export function spcForDate(days, dateStr, fallbackIndex) {
   if (!days || !days.length) return null;
-  const hit = days.find((d) => d.valid && localDate(d.valid) === dateStr);
-  if (hit) return hit;
-  return days.some((d) => d.valid) ? null : days[fallbackIndex] || null;
+  if (!days.some((d) => d.valid || d.expire)) return days[fallbackIndex] || null;
+  const hit = spcByDate(days).find((x) => x.date === dateStr);
+  return hit ? hit.entry : null;
 }
 
 export function haversineKm(lat1, lon1, lat2, lon2) {
