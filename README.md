@@ -83,6 +83,8 @@ To update, download the new AppImage and delete the old one. Or let AppImageUpda
 
 With either download, if the window opens blank or it exits right away, add `--no-sandbox` to the command. Some setups (containers, hardened kernels, some Flatpak-style sandboxes) block Chromium's own sandbox. If it's a VM or the GPU driver is the problem, add `--software-gl`.
 
+If 1.9.0 or older crashes on start with `GLIBCXX_3.4.32' not found` and "GLOzone not found" in the output, that's the bundled libstdc++ clashing with a newer distro's graphics drivers. Update to 1.10.0 or newer, which uses your system's copy.
+
 ### Windows
 
 1. Download `Isobar-<version>-windows-x86_64.zip`.

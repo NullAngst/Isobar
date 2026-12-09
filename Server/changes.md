@@ -1,5 +1,11 @@
 # Server changes
 
+2026.12.09 - Version bump
+
+* No server changes. The relay version moves to 1.10.0 to match the app, since the server image workflow checks the tag against both.
+
+Reasons for changes: the app's 1.10.0 release fixes a crash on start on rolling Linux distros.
+
 2026.12.05 - Version bump
 
 * No server changes. The relay version moves to 1.9.0 to match the app, since the server image workflow checks the tag against both.
