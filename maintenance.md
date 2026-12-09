@@ -78,6 +78,8 @@ Things that have changed before, or are likely to:
 
 1. The AppImage should stay around 180 MB. If it jumps, `isobar.spec` probably started pulling in a Qt module it doesn't need. Add its prefix to `DROP_MODULES`.
 2. On your own machine, Settings, Maps shows the tile cache size. It caps itself at about 6,000 tiles.
+3. Compare `HOST_LIBS` in `isobar.spec` against the AppImage project's excludelist at https://github.com/AppImageCommunity/pkg2appimage/blob/master/excludelist and add anything new. Then build and run `ls dist/Isobar/_internal | grep -E 'libstdc|libgcc_s|libgbm|libfontconfig|libva'`. It should print nothing. If one of those is back, the AppImage will crash on rolling distros (Tumbleweed, Arch) the moment their Mesa needs a newer libstdc++ than the Ubuntu runner has.
+4. Test the AppImage on the newest distro you have, ideally Tumbleweed or Arch. Those break first.
 
 ### 6. Isobar Servers, from the app's side
 

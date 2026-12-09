@@ -1,5 +1,14 @@
 # Changes
 
+2026.12.09 - Linux packaging fix
+
+* The Linux builds (AppImage and `.tar.gz`) no longer carry the build runner's copies of libstdc++, libgcc_s, libgbm, libva, fontconfig, freetype, harfbuzz, libX11 and the rest of the AppImage project's excludelist. `HOST_LIBS` in `isobar.spec` drops them, so the user's own system provides them.
+* Fixes a crash on start (SIGABRT after "GLOzone not found for unknown") on rolling distros such as openSUSE Tumbleweed. The old bundled libstdc++ was loaded first, so the system's Mesa driver failed to load (`GLIBCXX_3.4.32 not found`), EGL and Vulkan both failed, and Qt WebEngine aborted. `--software-gl` didn't help, since Mesa's software renderer needs the same libstdc++.
+* The wall of Fontconfig "invalid attribute" and "invalid constant" warnings on start is gone, since the system's fontconfig now reads its own config.
+* The version moves to 1.10.0, along with the server relay, since the server image workflow checks both.
+
+Reasons for changes: Isobar 1.9.0 crashed on start on a fresh Tumbleweed install with an AMD GPU.
+
 2026.12.05 - Outlooks fix
 
 * Outlook tabs now go by the date each outlook covers instead of SPC's day number, one tab per date, oldest first. Before, the tabs could read "Today, Today, Sun, Today, Sun" because SPC's numbered files don't all update at once: right after 06Z the new Day 1 and yesterday's Day 2 cover the same date, and the Day 4-8 files can lag a day or more.
