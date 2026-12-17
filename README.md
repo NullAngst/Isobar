@@ -217,6 +217,8 @@ Isobar runs a small web server on your machine to show its UI, so it's locked do
 - **Links only ever open in your browser, and only web links** (http and https). Anything else, like a file path or a custom protocol, is dropped.
 - **The tile proxy fallback only fetches images from the Iowa Environmental Mesonet.** It follows a redirect only when it stays on IEM's own domain (agron.iastate.edu), and caps response sizes.
 - **Isobar Server keys stay in the settings file**, readable only by you (on Android, inside the app's private storage). They're sent only to the server they belong to, in a header, and the Settings screen masks them.
+- **A key never crosses the internet unencrypted.** A server address can be plain `http://` only when it's on your own network: a private, loopback or Tailscale address, a name with no dots, or a name ending in `.local`, `.lan`, `.home.arpa`, `.internal` or `.ts.net`. Anything else has to be `https://`.
+- **Only web links leave the app.** A link from weather data that isn't `http` or `https` is dropped, not handed to the browser or the WebView.
 - **Settings are validated before they're saved**: choices have to be one of the known answers, numbers are clamped to sane ranges, and the settings file is readable only by you, since it can hold your CARTO key.
 - **Map popups for storm reports, storm cells, hurricane cones and mesoscale discussions are built as page elements, not HTML strings**, so text in a report can never run as code.
 - **One copy per user.** Starting Isobar again raises the window that's already running, so there's never a second set of notifications. The check uses a local socket only your user can reach.
@@ -225,7 +227,7 @@ Isobar runs a small web server on your machine to show its UI, so it's locked do
 
 ## Where it keeps things
 
-Settings (units, theme, saved places, radar choices) live in one JSON file. The cache folder holds the map tiles (under `webengine/storage`), web data, and `notify-seen.json`, the list of alerts you've already been notified about. It's safe to delete; the worst case is a repeat notification for an alert that's still active.
+Settings (units, theme, saved places, radar choices) live in one JSON file, with `notify-seen.json`, the list of alerts you've already been notified about, next to it. The cache folder holds the map tiles (under `webengine/storage`), web data, and the widget's last good forecast. It's safe to delete. Before 2.0, `notify-seen.json` lived in the cache folder, so clearing it meant a repeat notification for every alert still active; 2.0 moves it over on first start.
 
 "Start at login" writes the system's own entry: `~/.config/autostart/io.github.nullangst.isobar.desktop` on Linux, an `Isobar` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` on Windows, and `~/Library/LaunchAgents/io.github.nullangst.isobar.plist` on macOS. Turning the setting off removes it.
 

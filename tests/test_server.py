@@ -43,6 +43,32 @@ class LocalServer(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/version", headers={"Host": "evil.example"})[0], 403)
         self.assertEqual(self.request("GET", "/api/version", headers={"Origin": "https://evil.example"})[0], 403)
 
+    def test_map_boxes_are_range_checked(self):
+        # A huge or non-finite longitude used to send the antimeridian split
+        # into a loop that never ended, holding a server thread forever.
+        for query in ("s=30&w=-1e300&n=40&e=1e300&z=5", "s=30&w=nan&n=40&e=-80&z=5",
+                      "s=30&w=-90&n=40&e=inf&z=5", "s=40&w=-90&n=30&e=-80&z=5"):
+            status, body, _ = self.request("GET", f"/api/wwa?sig=W&{query}")
+            self.assertEqual(status, 400, query)
+            status, _, _ = self.request("GET", f"/api/grid?nx=5&ny=5&{query}")
+            self.assertEqual(status, 400, query)
+
+    def test_static_files_answer_304_when_unchanged(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/js/core.js")
+        resp = conn.getresponse()
+        etag = resp.getheader("ETag")
+        self.assertEqual(resp.status, 200)
+        self.assertTrue(resp.read())
+        self.assertTrue(etag)
+        # Same connection: a 304 must leave keep-alive in a clean state.
+        conn.request("GET", "/js/core.js", headers={"If-None-Match": etag})
+        resp = conn.getresponse()
+        self.assertEqual((resp.status, resp.read()), (304, b""))
+        conn.request("GET", "/js/core.js")
+        self.assertEqual(conn.getresponse().status, 200)
+
     def test_static_cannot_escape(self):
         self.assertEqual(self.request("GET", "/../../isobar/settings.py")[0], 404)
         self.assertEqual(self.request("GET", "/index.html")[0], 200)

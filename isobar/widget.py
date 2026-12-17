@@ -10,7 +10,12 @@ The widgets read the same caches as the app, so a widget refresh right after
 the app loaded the forecast costs no network request at all.
 """
 
+import json
+import logging
+import time
 from datetime import datetime, timedelta, timezone
+
+log = logging.getLogger("isobar.widget")
 
 WX_TEXT = {
     0: "Clear", 1: "Mostly clear", 2: "Partly cloudy", 3: "Cloudy",
@@ -40,6 +45,9 @@ LIGHT_THEMES = {"light", "kawaii-light"}
 
 BG_ALPHA = {"solid": 255, "translucent": 170, "clear": 0}
 HOURS_SHOWN = 5
+# How old the last good forecast may be and still stand in when a refresh
+# fails. Past this the widget says "Forecast unavailable".
+KEEP_LAST = 6 * 3600
 
 
 def icon_for(code, is_day=1):
@@ -124,8 +132,22 @@ def _alert_level(alert):
 LEVEL_RANK = {"critical": 0, "warning": 1, "watch": 2, "advisory": 3}
 
 
-def alert_summary(alerts, offset_seconds, clock):
+def _ended(alert, now_utc):
+    """True once an alert's end time has passed. A copy served from cache
+    while the source is down can still hold alerts that ended."""
+    try:
+        when = datetime.fromisoformat(str(alert.get("expires") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when <= now_utc
+
+
+def alert_summary(alerts, offset_seconds, clock, now_utc=None):
     """The most serious active alert, how many there are, and until when."""
+    now_utc = now_utc or datetime.now(timezone.utc)
+    alerts = [a for a in alerts or [] if not _ended(a, now_utc)]
     if not alerts:
         return None
     ranked = sorted(alerts, key=lambda a: LEVEL_RANK[_alert_level(a)])
@@ -207,8 +229,10 @@ def build(prefs, place, forecast, alerts, alerts_ok=True, now_wall=None):
     updated = _wall(cur.get("time"))
     out["updated"] = _clock(updated, clock) if updated else ""
 
-    # The next few hours, starting with the hour after now.
-    now = now_wall or updated
+    # The next few hours, starting with the hour after now. "Now" is the
+    # clock, in the place's zone, not the forecast's own time: a forecast kept
+    # from an earlier refresh would otherwise start the row in the past.
+    now = now_wall or (datetime.now(timezone.utc) + timedelta(seconds=offset)).replace(tzinfo=None)
     hours = []
     times = hourly.get("time") or []
     for i, t in enumerate(times):
@@ -226,7 +250,10 @@ def build(prefs, place, forecast, alerts, alerts_ok=True, now_wall=None):
     out["hours"] = hours
 
     if prefs.get("widget_alerts", True) and alerts is not None:
-        out["alert"] = alert_summary(alerts, offset, clock)
+        now_utc = None
+        if now_wall is not None:
+            now_utc = (now_wall - timedelta(seconds=offset)).replace(tzinfo=timezone.utc)
+        out["alert"] = alert_summary(alerts, offset, clock, now_utc)
         if not alerts_ok and out["alert"] is None:
             out["note"] = "Alerts unavailable"
     return out
@@ -236,10 +263,42 @@ def widget_place(prefs):
     return prefs.get("widget_place") or prefs.get("location")
 
 
+def _last_file():
+    from .paths import cache_dir  # late: Android sets the path at startup
+
+    return cache_dir() / "widget-forecast.json"
+
+
+def _keep(lat, lon, forecast):
+    """Save the forecast the widget just drew, for when the next refresh fails."""
+    try:
+        path = _last_file()
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"lat": lat, "lon": lon, "saved": time.time(), "forecast": forecast}),
+                       encoding="utf-8")
+        tmp.replace(path)
+    except (OSError, TypeError, ValueError) as exc:
+        log.info("could not keep the widget's forecast: %s", exc)
+
+
+def _last(lat, lon, now=None):
+    """The last good forecast for this place, if it's recent enough to show."""
+    now = time.time() if now is None else now
+    try:
+        saved = json.loads(_last_file().read_text(encoding="utf-8"))
+        same = abs(float(saved["lat"]) - lat) < 1e-3 and abs(float(saved["lon"]) - lon) < 1e-3
+        fresh = 0 <= now - float(saved["saved"]) < KEEP_LAST
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    forecast = saved.get("forecast")
+    return forecast if same and fresh and isinstance(forecast, dict) else None
+
+
 def collect(prefs):
     """Fetch what the widget needs and build it. Fetches go through the same
     caches as the app, so right after the app refreshed, this makes no
-    network request at all."""
+    network request at all. When the forecast can't be had, the last good one
+    (up to KEEP_LAST old) stands in, so a passing outage doesn't blank the widget."""
     from . import sources
     from .net import FetchError
 
@@ -249,8 +308,13 @@ def collect(prefs):
     lat, lon = place["lat"], place["lon"]
     try:
         forecast = sources.open_meteo(lat, lon)
-    except FetchError:
+    except FetchError as exc:
+        log.info("widget forecast: %s", exc)
         forecast = None
+    if forecast and forecast.get("current"):
+        _keep(lat, lon, forecast)
+    else:
+        forecast = _last(lat, lon) or forecast
     alerts = None
     alerts_ok = True
     if sources.in_nws_area(lat, lon):

@@ -1,6 +1,8 @@
 import json
 import os
+import time
 import unittest
+from datetime import datetime
 from unittest import mock
 
 from tests import helpers  # noqa: F401
@@ -22,11 +24,19 @@ def forecast():
 PREFS = {"units": "us", "clock": "12", "theme": "dark", "widget_theme": "app", "widget_bg": "solid",
          "widget_alerts": True, "widget_details": True, "widget_hours": True}
 PLACE = {"name": "Toccoa, Georgia", "lat": 34.58, "lon": -83.33}
+# The forecast's own "now", in the place's zone. The widget goes by the clock,
+# so these tests set the clock to match the sample forecast.
+NOW = datetime(2026, 11, 15, 3, 45)
+
+
+def build(*args, **kwargs):
+    kwargs.setdefault("now_wall", NOW)
+    return widget.build(*args, **kwargs)
 
 
 class Build(unittest.TestCase):
     def test_basics(self):
-        out = widget.build(PREFS, PLACE, forecast(), [])
+        out = build(PREFS, PLACE, forecast(), [])
         self.assertEqual(out["temp"], "32°")
         self.assertEqual(out["cond"], "Clear")
         self.assertEqual(out["icon"], "clear_night")
@@ -41,7 +51,7 @@ class Build(unittest.TestCase):
         json.dumps(out)  # must survive the trip to Kotlin
 
     def test_metric_and_24_hour(self):
-        out = widget.build({**PREFS, "units": "metric", "clock": "24"}, PLACE, forecast(), [])
+        out = build({**PREFS, "units": "metric", "clock": "24"}, PLACE, forecast(), [])
         self.assertEqual(out["temp"], "0°")
         self.assertEqual(out["updated"], "03:45")
         self.assertEqual(out["hours"][0]["time"], "04:00")
@@ -53,33 +63,33 @@ class Build(unittest.TestCase):
             {"event": "Tornado Warning", "tier": "critical", "flags": ["Tornado Emergency"],
              "expires": "2026-11-15T09:30:00Z"},
         ]
-        out = widget.build(PREFS, PLACE, forecast(), alerts)
+        out = build(PREFS, PLACE, forecast(), alerts)
         self.assertEqual(out["alert"], {"text": "Tornado Emergency", "until": "until 4:30 AM",
                                         "level": "critical", "more": 2})
 
     def test_watch_level(self):
-        out = widget.build(PREFS, PLACE, forecast(), [{"event": "Winter Storm Watch"}])
+        out = build(PREFS, PLACE, forecast(), [{"event": "Winter Storm Watch"}])
         self.assertEqual(out["alert"]["level"], "watch")
         self.assertEqual(out["alert"]["until"], "")
 
     def test_alerts_can_be_turned_off(self):
-        out = widget.build({**PREFS, "widget_alerts": False}, PLACE, forecast(), [{"event": "Flood Warning"}])
+        out = build({**PREFS, "widget_alerts": False}, PLACE, forecast(), [{"event": "Flood Warning"}])
         self.assertIsNone(out["alert"])
 
     def test_system_theme_sends_both_palettes(self):
-        out = widget.build({**PREFS, "theme": "system"}, PLACE, forecast(), [])
+        out = build({**PREFS, "theme": "system"}, PLACE, forecast(), [])
         self.assertEqual(set(out["colors"]), {"light", "dark"})
-        out = widget.build({**PREFS, "widget_theme": "kawaii-light"}, PLACE, forecast(), [])
+        out = build({**PREFS, "widget_theme": "kawaii-light"}, PLACE, forecast(), [])
         self.assertEqual(out["colors"]["fixed"]["bg"], "#FFF0F6")
 
     def test_clear_background_uses_light_text(self):
-        out = widget.build({**PREFS, "widget_bg": "clear", "widget_theme": "light"}, PLACE, forecast(), [])
+        out = build({**PREFS, "widget_bg": "clear", "widget_theme": "light"}, PLACE, forecast(), [])
         self.assertEqual(out["alpha"], 0)
         self.assertEqual(out["colors"]["fixed"]["ink"], "#FFFFFF")
 
     def test_no_place_and_no_forecast(self):
-        self.assertEqual(widget.build(PREFS, None, None, None)["note"], "Open Isobar and pick a place")
-        self.assertEqual(widget.build(PREFS, PLACE, None, None)["note"], "Forecast unavailable")
+        self.assertEqual(build(PREFS, None, None, None)["note"], "Open Isobar and pick a place")
+        self.assertEqual(build(PREFS, PLACE, None, None)["note"], "Forecast unavailable")
 
     def test_icons(self):
         self.assertEqual(widget.icon_for(95, 1), "thunder")
@@ -107,6 +117,41 @@ class Collect(unittest.TestCase):
             out = widget.collect(prefs)
         alerts.assert_not_called()
         self.assertIsNone(out["alert"])
+
+    def test_last_good_forecast_stands_in_for_a_failed_refresh(self):
+        from isobar.net import FetchError
+        prefs = {**PREFS, "location": PLACE}
+        widget._last_file().unlink(missing_ok=True)
+        with mock.patch("isobar.sources.open_meteo", return_value=forecast()), \
+             mock.patch("isobar.sources.nws_alerts", return_value=[]):
+            widget.collect(prefs)
+        with mock.patch("isobar.sources.open_meteo", side_effect=FetchError("down", 503)), \
+             mock.patch("isobar.sources.nws_alerts", return_value=[]):
+            out = widget.collect(prefs)
+            self.assertEqual(out["temp"], "32°", "the kept forecast, not a blank widget")
+            self.assertEqual(out["updated"], "3:45 AM", "with its own time, so its age shows")
+            with mock.patch("isobar.widget.time.time", return_value=time.time() + widget.KEEP_LAST + 60):
+                out = widget.collect(prefs)
+        self.assertEqual(out["note"], "Forecast unavailable", "too old to show")
+
+    def test_kept_forecast_is_only_for_its_own_place(self):
+        widget._keep(PLACE["lat"], PLACE["lon"], forecast())
+        self.assertIsNotNone(widget._last(PLACE["lat"], PLACE["lon"]))
+        self.assertIsNone(widget._last(33.75, -84.39))
+
+
+class Clock(unittest.TestCase):
+    def test_hours_start_from_the_clock_not_the_forecast(self):
+        # A forecast kept from three hours ago must not start the row in the past.
+        out = widget.build(PREFS, PLACE, forecast(), [], now_wall=datetime(2026, 11, 15, 6, 30))
+        self.assertEqual(out["hours"][0]["time"], "7 AM")
+
+    def test_ended_alerts_are_left_out(self):
+        alerts = [{"event": "Tornado Warning", "tier": "critical", "expires": "2026-11-15T09:30:00Z"},
+                  {"event": "Wind Advisory", "expires": "2026-11-15T23:00:00Z"}]
+        out = widget.build(PREFS, PLACE, forecast(), alerts, now_wall=datetime(2026, 11, 15, 5, 0))
+        self.assertEqual(out["alert"]["text"], "Wind Advisory", "the warning ended at 4:30 AM local")
+        self.assertEqual(out["alert"]["more"], 0)
 
 
 class AndroidEntry(unittest.TestCase):

@@ -11,8 +11,9 @@ scripts and the map and radar tile hosts.
 
 import json
 import logging
-import re
+import math
 import mimetypes
+import re
 import os
 import secrets
 import sys
@@ -82,6 +83,8 @@ def _float(qs, key, lo=None, hi=None):
         value = float(qs[key][0])
     except (KeyError, IndexError, ValueError) as exc:
         raise ValueError(f"missing or bad '{key}'") from exc
+    if not math.isfinite(value):
+        raise ValueError(f"'{key}' is not a number")
     if (lo is not None and value < lo) or (hi is not None and value > hi):
         raise ValueError(f"'{key}' out of range")
     return value
@@ -90,6 +93,17 @@ def _float(qs, key, lo=None, hi=None):
 def _str(qs, key, default=None):
     values = qs.get(key)
     return values[0] if values else default
+
+
+def _bbox(qs):
+    """s, w, n, e of a map view. Longitudes may run past 180 when the map is
+    panned across the antimeridian, but not without limit: a huge or non-finite
+    number used to send the antimeridian split into a loop that never ended."""
+    south, north = _float(qs, "s", -90, 90), _float(qs, "n", -90, 90)
+    west, east = _float(qs, "w", -540, 540), _float(qs, "e", -540, 540)
+    if south > north or west > east:
+        raise ValueError("bbox corners are the wrong way round")
+    return [south, west, north, east]
 
 
 def _platform():
@@ -225,7 +239,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(404, "not found")
         ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         cache = "no-cache" if target.suffix in (".html", ".js", ".css") else "max-age=86400"
-        self._send(200, target.read_bytes(), ctype, {"Cache-Control": cache})
+        # no-cache means "check first", and the ETag makes that check a bodiless
+        # 304 instead of the whole file on every start.
+        st = target.stat()
+        etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        if etag in (self.headers.get("If-None-Match") or ""):
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self._send(200, target.read_bytes(), ctype, {"Cache-Control": cache, "ETag": etag})
 
     # ------------------------------------------------------------ endpoints
 
@@ -340,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"days": sources.spc_point(lat, lon)})
 
     def api_wwa(self, qs):
-        bbox = [_float(qs, k) for k in ("s", "w", "n", "e")]
+        bbox = _bbox(qs)
         zoom = _float(qs, "z", 0, 20)
         self._json(sources.wwa(_str(qs, "sig", "W"), bbox, zoom))
 
@@ -366,7 +391,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(sources.tropical())
 
     def api_grid(self, qs):
-        bbox = [_float(qs, k) for k in ("s", "w", "n", "e")]
+        bbox = _bbox(qs)
         nx, ny = _float(qs, "nx", 3, 20), _float(qs, "ny", 3, 20)
         self._json(sources.model_grid(bbox, nx, ny))
 

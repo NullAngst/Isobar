@@ -111,12 +111,12 @@ jobs:
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
-        run: tar -C dist -czf "Isobar-${{ github.ref_name }}-${{ matrix.name }}.tar.gz" Isobar
+        run: tar -C dist -czf "Isobar-$GITHUB_REF_NAME-${{ matrix.name }}.tar.gz" Isobar
 
       - name: Build the AppImage (Linux)
         if: runner.os == 'Linux'
         # Called through bash, since a web UI upload drops the execute bit.
-        run: bash packaging/appimage/build-appimage.sh "${{ github.ref_name }}"
+        run: bash packaging/appimage/build-appimage.sh "$GITHUB_REF_NAME"
 
       - name: Smoke test the AppImage (Linux)
         if: runner.os == 'Linux'
@@ -125,11 +125,11 @@ jobs:
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path dist/Isobar -DestinationPath "Isobar-${{ github.ref_name }}-${{ matrix.name }}.zip"
+        run: Compress-Archive -Path dist/Isobar -DestinationPath "Isobar-$env:GITHUB_REF_NAME-${{ matrix.name }}.zip"
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent dist/Isobar.app "Isobar-${{ github.ref_name }}-${{ matrix.name }}.zip"
+        run: ditto -c -k --keepParent dist/Isobar.app "Isobar-$GITHUB_REF_NAME-${{ matrix.name }}.zip"
 
       - name: Keep the build as a workflow artifact
         uses: actions/upload-artifact@v4
@@ -198,7 +198,7 @@ jobs:
           APK=android/app/build/outputs/apk/release/app-release.apk
           APKSIGNER="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
-          cp "$APK" "Isobar-${{ github.ref_name }}-android.apk"
+          cp "$APK" "Isobar-$GITHUB_REF_NAME-android.apk"
 
       - name: Remove the key from the runner
         if: always()
@@ -212,7 +212,9 @@ jobs:
 
       # The same signed attestation as a file, for checking without the GitHub CLI.
       - name: Keep the attestation bundle
-        run: cp "${{ steps.attest.outputs.bundle-path }}" "Isobar-${{ github.ref_name }}-android.apk.sigstore.json"
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: cp "$BUNDLE" "Isobar-$GITHUB_REF_NAME-android.apk.sigstore.json"
 
       - name: Keep the APK as a workflow artifact
         uses: actions/upload-artifact@v4

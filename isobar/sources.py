@@ -896,12 +896,11 @@ def _pick(props, *needles):
 def lon_ranges(west, east):
     """Split a west-east span into pieces inside -180..180. A map panned past
     the antimeridian gives spans like -200..-150, which the map services refuse."""
-    if east - west >= 360:
+    if not (math.isfinite(west) and math.isfinite(east)) or east - west >= 360:
         return [(-180.0, 180.0)]
-    while west < -180:
-        west, east = west + 360, east + 360
-    while west >= 180:
-        west, east = west - 360, east - 360
+    # One step instead of a loop, so no input can make this spin.
+    shift = math.floor((west + 180) / 360) * 360
+    west, east = west - shift, east - shift
     if east <= 180:
         return [(west, east)]
     return [(west, 180.0), (-180.0, east - 360)]

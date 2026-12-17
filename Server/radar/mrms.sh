@@ -87,6 +87,12 @@ frame_id() {
     printf '%s\n' "${name##*_}"
 }
 
+# The key and frame id come from the bucket listing and end up in a URL and a
+# folder name, so anything not shaped like an MRMS file is refused.
+key_ok() {
+    [[ "$1" =~ ^CONUS/ReflectivityAtLowestAltitude_00\.50/[0-9]{8}/MRMS_ReflectivityAtLowestAltitude_00\.50_[0-9]{8}-[0-9]{6}\.grib2\.gz$ ]]
+}
+
 render() {
     local key="$1" id="$2" work out
     work="$(mktemp -d "${TMPDIR:-/tmp}/mrms.XXXXXX")"
@@ -156,7 +162,10 @@ main() {
             sleep "$CHECK_EVERY"
             continue
         fi
-        if [ -n "$key" ] && [ "$key" != "$last" ]; then
+        if [ -n "$key" ] && [ "$key" != "$last" ] && ! key_ok "$key"; then
+            fail "unexpected key in the listing, skipped: $key"
+            last="$key"
+        elif [ -n "$key" ] && [ "$key" != "$last" ]; then
             id="$(frame_id "$key")"
             if [ -d "$TILES/$id" ]; then
                 last="$key"

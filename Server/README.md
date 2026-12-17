@@ -89,7 +89,7 @@ The images are big. The relay carries IEM's pyIEM library for reading NWS produc
 
 NEVER PUT THE RELAY ON THE INTERNET WITHOUT HTTPS. The key travels in a header, and plain HTTP hands it to anyone in between.
 
-Also don't open `RELAY_PORT` to the internet on the box itself. Only your proxy should reach it, since the relay trusts the proxy's headers for whether a request came over HTTPS and from which address. If the proxy runs on another machine, firewall the port to that machine. I run UFW, so in my case that's `sudo ufw allow from 192.168.1.20 to any port 8787 proto tcp`, with the proxy's address in place of mine.
+Also don't open `RELAY_PORT` to the internet on the box itself. Only your proxy should reach it, since the relay trusts the proxy's headers for whether a request came over HTTPS and from which address. If the proxy runs on the same box, set `RELAY_BIND=127.0.0.1` and the port isn't reachable from anywhere else at all. If the proxy runs on another machine, firewall the port to that machine. I run UFW, so in my case that's `sudo ufw allow from 192.168.1.20 to any port 8787 proto tcp`, with the proxy's address in place of mine.
 
 ## Keys
 
@@ -168,6 +168,7 @@ Every setting lives in `.env` (or the stack's environment variables in Portainer
 | `KEYS_PATH` | ./keys.txt | The key file on the host. An absolute path in Portainer. |
 | `KEYS_FILE` | /config/keys.txt | Where the relay reads it inside the container |
 | `RELAY_PORT` | 8787 | Host port your proxy forwards to |
+| `RELAY_BIND` | 0.0.0.0 | Address the port listens on. 127.0.0.1 when the proxy is on the same box. |
 | `REQUIRE_HTTPS` | true | Silence for anything that didn't arrive over HTTPS. false only for a LAN-only server. |
 | `ENABLE_RADAR` | true | The MRMS fallback radar |
 | `RADAR_ZOOMS` | 3-8 | Radar tile zoom levels |

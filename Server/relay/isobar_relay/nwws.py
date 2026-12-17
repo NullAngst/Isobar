@@ -18,6 +18,10 @@ from datetime import timezone
 log = logging.getLogger("isobar_relay.nwws")
 
 RECONNECT_AFTER = 90        # seconds without a live connection before starting over
+# Products arriving within this many seconds go into the snapshot together.
+# An outbreak sends dozens a minute, and rebuilding the national snapshot for
+# each one kept the relay busy doing little else.
+BATCH_SECONDS = 1.0
 SEVERITY = {"W": "Severe", "A": "Moderate", "Y": "Minor", "S": "Minor"}
 DROP_ACTIONS = {"CAN", "EXP", "UPG"}
 
@@ -120,6 +124,9 @@ class Ingester:
         self.connected = False
         self.last_product = None
         self.products = 0
+        self._pending_add = {}
+        self._pending_remove = set()
+        self._flush_task = None
 
     async def run(self):
         from nwws_receiver import WxWire, WxWireConfig
@@ -172,6 +179,28 @@ class Ingester:
                 log.info("NWWS-OI: could not parse %s: %s", getattr(message, "awipsid", "?"), exc)
                 continue
             if add or remove:
-                self.alerts.nwws_update(add, remove)
+                self.queue(add, remove)
                 log.info("NWWS-OI: %s added or updated, %s ended (%s)", len(add), len(remove),
                          getattr(message, "awipsid", "?"))
+
+    def queue(self, add, remove):
+        """Hold an update for the next batch. Later news about the same event
+        wins: an update after an end brings it back, an end after an update ends it."""
+        for key in remove:
+            self._pending_add.pop(key, None)
+            self._pending_remove.add(key)
+        for key, feature in add.items():
+            self._pending_remove.discard(key)
+            self._pending_add[key] = feature
+        if self._flush_task is None or self._flush_task.done():
+            self._flush_task = asyncio.ensure_future(self._flush_later())
+
+    async def _flush_later(self):
+        await asyncio.sleep(BATCH_SECONDS)
+        self.flush()
+
+    def flush(self):
+        add, remove = self._pending_add, sorted(self._pending_remove)
+        self._pending_add, self._pending_remove = {}, set()
+        if add or remove:
+            self.alerts.nwws_update(add, remove)

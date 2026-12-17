@@ -23,7 +23,7 @@ import webbrowser
 from . import APP_NAME, __version__, settings
 from .net import prune_disk
 from .notify import AlertWatcher, collect
-from .paths import cache_dir, icon_path
+from .paths import cache_dir, icon_path, notify_state_file
 from .server import Server
 
 log = logging.getLogger("isobar")
@@ -335,7 +335,7 @@ def run_qt(args):
     bridge.status.connect(apply_status)
     server.on_status = lambda s: bridge.status.emit(s["title"], s["tooltip"], s["level"])
 
-    watcher = AlertWatcher(path=str(cache_dir() / "notify-seen.json"))
+    watcher = AlertWatcher(path=str(notify_state_file()))
     busy = threading.Lock()
 
     def poll_alerts():

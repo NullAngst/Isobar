@@ -1,5 +1,22 @@
 # Changes
 
+2026.12.17 - 2.0: Security, speed and reliability
+
+* An Isobar Server address can only be plain `http://` when it's on your own network: private, loopback, link-local or Tailscale (100.64.0.0/10) addresses, a name with no dots, or a name ending in .local, .lan, .home.arpa, .internal or .ts.net. A saved `http://` address on the public internet is dropped when Settings loads, and the Test button says why. Change it to `https://`.
+* The server stack moves to 2.0 with the app. See Server/changes.md.
+* The map's watch and warning boxes and the model grid check their corners. A huge or non-finite longitude used to send the antimeridian split into a loop that never ended, tying up a server thread for good. Every number the local API takes must now be finite, and the box must be the right way round.
+* Opening a link no longer falls back to opening anything the local server refused. In the Android WebView that fallback could run a `javascript:` link from weather data inside Isobar's own page. Only http and https links leave the app now.
+* The release workflow passes the tag name to its scripts through the environment instead of pasting it into them.
+* Notification memory (`notify-seen.json`) moves from the cache folder to the settings folder. Android clears an app's cache when storage runs low, and "Clear cache" does too, and either one meant a repeat ping for every alert still active. A copy in the old place is moved over once.
+* Widgets keep the last good forecast for up to 6 hours, so a failed refresh no longer turns them into "--" and "Forecast unavailable". The update time on the widget shows how old it is.
+* The widget's hours row starts from the clock instead of the forecast's own time, so a kept or cached forecast never starts the row in the past. Alerts that already ended are left off the widget.
+* Settings are read from disk once and reused until the file changes. Every server lookup used to re-read and re-check the whole file, several times per refresh.
+* The UI's own files carry an ETag, so starting the app checks them with bodiless 304s instead of re-sending every script.
+* Radar playback stops when the window or app goes to the background. On Android the page's timers pause with the app too, since WebView keeps JavaScript running otherwise.
+* The version moves to 2.0.0, along with the server relay, since the server image workflow checks both.
+
+Reasons for changes: a full review of the app and server for bugs, security faults and wasted work, released together as 2.0.
+
 2026.12.17 - Server reliability fix
 
 * Fixed: a server that was only slow got marked "key not answering" and skipped until its key was edited, which outlived app restarts and only cleared by clearing the app's cache. A forecast for a new place, or alerts before the server has its zone shapes, can take a server 10 to 25 seconds while it fetches upstream. The app waits 5 seconds, then asked /v1/ping, which answers at once, and blamed the key. Now it also asks a keyed /v1/status, which the server answers from memory without waiting on upstream. If that answers, the key works and the server was slow, which counts as an ordinary failure.

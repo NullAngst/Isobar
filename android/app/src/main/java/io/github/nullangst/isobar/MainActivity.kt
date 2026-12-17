@@ -368,12 +368,17 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         web.onResume()
+        // WebView.onPause() leaves JavaScript running, so the page's timers
+        // (the radar loop, the refresh intervals) are paused and resumed here.
+        // Alerts in the background come from AlertWorker, not the page.
+        web.resumeTimers()
         // Lets the page refresh stale data and follow the phone's location.
         if (pageLoaded) web.evaluateJavascript("window.isobar && window.isobar.resumed && window.isobar.resumed()", null)
     }
 
     override fun onPause() {
         web.onPause()
+        web.pauseTimers()
         super.onPause()
     }
 

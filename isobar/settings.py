@@ -1,5 +1,7 @@
 """User settings stored as JSON in the config dir."""
 
+import copy
+import ipaddress
 import json
 import math
 import os
@@ -116,9 +118,30 @@ SERVER_KEY = re.compile(r"[!-~]{1,200}")       # printable, no spaces
 SERVER_LABEL = re.compile(r"[^\x00-\x1f\x7f]{1,40}")
 
 
+# Host names that only mean something on your own network.
+LOCAL_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".ts.net")
+# Tailscale and other carrier-grade NAT addresses, which Python doesn't call private.
+CGNAT = ipaddress.ip_network("100.64.0.0/10")
+
+
+def local_host(host):
+    """True for an address that stays on your own network: loopback, private,
+    link-local or CGNAT (Tailscale) addresses, a name with no dots, or a name
+    under one of LOCAL_SUFFIXES. A key sent over plain http is readable by
+    every network it crosses, so http is only allowed to these."""
+    host = (host or "").strip("[]").lower().rstrip(".")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return "." not in host or host.endswith(LOCAL_SUFFIXES)
+    return ip.is_private or ip.is_loopback or ip.is_link_local or (ip.version == 4 and ip in CGNAT)
+
+
 def _server(value):
     """A cleaned server entry, or None if it can't be used. The address keeps
-    only scheme, host and port: http is allowed for a server on the LAN."""
+    only scheme, host and port. http is allowed only for a server on your own
+    network (see local_host), since the key would otherwise cross the internet
+    in the clear."""
     if not isinstance(value, dict):
         return None
     address = str(value.get("address") or "").strip()
@@ -130,6 +153,8 @@ def _server(value):
     try:
         port = parsed.port
     except ValueError:
+        return None
+    if parsed.scheme == "http" and not local_host(parsed.hostname):
         return None
     host = parsed.hostname
     if ":" in host:
@@ -231,16 +256,38 @@ def _merge(base, extra):
     return out
 
 
+# The last parsed file, keyed by its modification time and size. load() runs
+# several times per refresh (every server lookup asks for the server list), so
+# re-reading and re-cleaning the file each time was wasted work. Callers get a
+# copy, since some of them add to the dict they're handed.
+_cached = None          # (signature, merged settings)
+
+
+def _signature():
+    try:
+        st = _file().stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
 def load() -> dict:
+    global _cached
     with _lock:
+        sig = _signature()
+        if sig is not None and _cached is not None and _cached[0] == sig:
+            return copy.deepcopy(_cached[1])
         try:
             data = json.loads(_file().read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = {}
-        return _merge(DEFAULTS, data)
+        merged = _merge(DEFAULTS, data)
+        _cached = (sig, merged) if sig is not None else None
+        return copy.deepcopy(merged)
 
 
 def save(patch: dict) -> dict:
+    global _cached
     with _lock:
         merged = _merge(load(), patch)
         tmp = _file().with_suffix(".tmp")
@@ -249,4 +296,7 @@ def save(patch: dict) -> dict:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(merged, indent=2))
         tmp.replace(_file())
-    return merged
+        # Two writes inside one clock tick can leave the same mtime, so the
+        # cache is dropped rather than trusted to notice.
+        _cached = None
+    return copy.deepcopy(merged)

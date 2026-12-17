@@ -34,6 +34,13 @@ REFRESH_EVERY = 30 * 86400
 HREF_RE = re.compile(r"""href\s*=\s*["']([^"']+\.zip)["']""", re.IGNORECASE)
 
 
+def _write_file(target, body):
+    tmp = target + ".part"
+    with open(tmp, "wb") as fh:
+        fh.write(body)
+    os.replace(tmp, target)
+
+
 def file_date(name, prefix):
     """The valid date in a file name like c_16ap26.zip or mz18mr25.zip, or None."""
     match = re.fullmatch(rf"{prefix}_?(\d{{2}})([a-z]{{2}})(\d{{2}})\.zip", name.lower())
@@ -136,10 +143,8 @@ class Zones:
             if files.get(kind) == url and os.path.exists(target):
                 continue
             answer = await self.upstream.get(url, timeout=600, name="NWS zone shapes", limit=512 * 1024 * 1024)
-            tmp = target + ".part"
-            with open(tmp, "wb") as fh:
-                fh.write(answer.body)
-            os.replace(tmp, target)
+            # A zone file runs to 100 MB or more; write it off the event loop.
+            await asyncio.to_thread(_write_file, target, answer.body)
             files[kind] = url
             changed = True
             log.info("zone shapes: downloaded %s", url)

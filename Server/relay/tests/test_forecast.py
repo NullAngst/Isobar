@@ -1,11 +1,14 @@
 """Stitching the three models, the cache standing in, and never the public API."""
 
+import asyncio
 import json
 import time
 import unittest
+from unittest import mock
 
 from isobar_relay import datasets
-from isobar_relay.forecast import LocalWeather, Unavailable, classify, merge_block, stitch
+from isobar_relay import forecast as forecast_mod
+from isobar_relay.forecast import LRU, LocalWeather, Unavailable, classify, merge_block, stitch
 from isobar_relay.upstream import Answer, Health, UpstreamError
 from tests.helpers import make_config
 
@@ -104,6 +107,68 @@ class Cache(unittest.IsolatedAsyncioTestCase):
             weather.cache.data[k] = (v[0], v[1] - 24 * 3600)
         with self.assertRaises(Unavailable):
             await weather.forecast(query)
+
+
+class SlowUpstream(FakeUpstream):
+    """Answers after a delay, like a local Open-Meteo working through a new place."""
+
+    def __init__(self, delay):
+        super().__init__()
+        self.delay = delay
+
+    async def get(self, url, **kwargs):
+        await asyncio.sleep(self.delay)
+        return await super().get(url, **kwargs)
+
+
+class FirstAnswer(unittest.IsolatedAsyncioTestCase):
+    query = {"latitude": "35.0123", "longitude": "-84.0456", "hourly": "temperature_2m"}
+
+    async def test_slow_new_place_gets_503_fast_then_the_answer(self):
+        # A cold place must not hold the app past its 5 second wait: the
+        # request gets a 503 in time, and the fetch it started lands in the cache.
+        up = SlowUpstream(0.3)
+        weather = LocalWeather(up, datasets.Tracker(), make_config())
+        with mock.patch.object(forecast_mod, "FIRST_WAIT", 0.05):
+            started = time.monotonic()
+            with self.assertRaises(Unavailable):
+                await weather.forecast(self.query)
+            self.assertLess(time.monotonic() - started, 0.25)
+            await asyncio.sleep(0.4)
+            body, _, _ = await weather.forecast(self.query)
+        self.assertEqual(json.loads(body)["hourly"]["temperature_2m"], [1, 2, 3])
+        self.assertEqual(len(up.urls), 3, "one fetch per model, not one per request")
+
+    async def test_a_burst_shares_one_fetch(self):
+        up = SlowUpstream(0.1)
+        weather = LocalWeather(up, datasets.Tracker(), make_config())
+        results = await asyncio.gather(*(weather.forecast(self.query) for _ in range(5)))
+        self.assertEqual(len({r[0] for r in results}), 1)
+        self.assertEqual(len(up.urls), 3, "five requests, three model calls")
+        self.assertEqual(weather._inflight, {})
+
+    async def test_expired_copy_answers_while_the_refresh_runs(self):
+        up = SlowUpstream(0.0)
+        weather = LocalWeather(up, datasets.Tracker(), make_config())
+        body, _, _ = await weather.forecast(self.query)
+        for k, v in list(weather.cache.data.items()):
+            weather.cache.data[k] = (v[0], v[1] - 3600)
+        up.delay = 0.3
+        with mock.patch.object(forecast_mod, "FIRST_WAIT", 0.05):
+            again, fetched, _ = await weather.forecast(self.query)
+        self.assertEqual(again, body)
+        self.assertLess(fetched, time.time() - 3000)
+
+
+class CacheSize(unittest.TestCase):
+    def test_bodies_are_capped_by_size(self):
+        cache = LRU(1000, max_bytes=250)
+        for i in range(5):
+            cache.put(i, (b"x" * 100, i))
+        self.assertEqual(list(cache.data), [3, 4])
+        self.assertEqual(cache.bytes, 200)
+        cache.put(4, (b"y" * 10, 9))
+        self.assertEqual(cache.bytes, 110, "replacing an entry swaps its size")
 
 
 if __name__ == "__main__":

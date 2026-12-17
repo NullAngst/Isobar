@@ -28,6 +28,7 @@ x-open-meteo: &open-meteo
     - om-data:/app/data
   networks: [isobar]
   logging: *logging
+  security_opt: ["no-new-privileges:true"]
   environment:
     LOG_LEVEL: info
 
@@ -83,6 +84,10 @@ services:
       - geo-data:/var/lib/geocoding-api/data
     networks: [isobar]
     logging: *logging
+    # Root in the container only to write its own volume. No capabilities
+    # beyond that, and none to be gained.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "-A", "Isobar/healthcheck", "http://127.0.0.1:8080/v1/search?name=Denver&count=1"]
       interval: 60s
@@ -95,7 +100,9 @@ services:
     image: ghcr.io/nullangst/isobar-relay
     restart: unless-stopped
     ports:
-      - "${RELAY_PORT:-8787}:8787"
+      # RELAY_BIND=127.0.0.1 when the proxy runs on this same box (NPMPlus on
+      # the host network, say), so nothing else can reach the relay at all.
+      - "${RELAY_BIND:-0.0.0.0}:${RELAY_PORT:-8787}:8787"
     environment:
       CONTACT_EMAIL: ${CONTACT_EMAIL:?Set CONTACT_EMAIL in .env (or the stack's environment variables)}
       SERVER_LABEL: ${SERVER_LABEL:-Isobar Server}
@@ -141,6 +148,8 @@ services:
       - radar-tiles:/tiles
     networks: [isobar]
     logging: *logging
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
 networks:
   isobar: {}

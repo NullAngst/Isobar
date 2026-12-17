@@ -43,6 +43,16 @@ SEARCH_PARAMS = {"name", "count", "language", "format", "countryCode"}
 FALLBACK_MAX = {"forecast": 12 * 3600, "current": 6 * 3600, "overlay": 6 * 3600, "air_quality": 12 * 3600}
 PROBE_EVERY = 10 * 60
 PROBE_POINT = (39.0, -98.0)
+# How long a request waits on the local Open-Meteo before it gets an answer
+# anyway: the cached copy if there is one, or a 503 so the app moves on. The
+# app gives a server 5 seconds of silence, and a forecast for a new place
+# (three models, stitched) can take longer than that. The fetch carries on in
+# the background and the next request finds it cached.
+FIRST_WAIT = 4.0
+# The caches hold whole answer bodies. A forecast is around 60 KB, so a count
+# alone could let 5000 of them take most of a small VPS's memory.
+CACHE_BYTES = 128 * 1024 * 1024
+SEARCH_CACHE_BYTES = 32 * 1024 * 1024
 
 
 def _epoch(value):
@@ -60,9 +70,19 @@ class Unavailable(Exception):
 
 
 class LRU:
-    def __init__(self, size):
+    """Least recently used first out, capped by count and, for values of the
+    form (body bytes, ...), by the total size of the bodies."""
+
+    def __init__(self, size, max_bytes=None):
         self.size = size
+        self.max_bytes = max_bytes
+        self.bytes = 0
         self.data = OrderedDict()
+
+    @staticmethod
+    def _cost(value):
+        body = value[0] if isinstance(value, tuple) and value else value
+        return len(body) if isinstance(body, (bytes, bytearray)) else 0
 
     def get(self, key):
         hit = self.data.get(key)
@@ -71,10 +91,16 @@ class LRU:
         return hit
 
     def put(self, key, value):
+        old = self.data.pop(key, None)
+        if old is not None:
+            self.bytes -= self._cost(old)
         self.data[key] = value
-        self.data.move_to_end(key)
-        while len(self.data) > self.size:
-            self.data.popitem(last=False)
+        self.bytes += self._cost(value)
+        while len(self.data) > self.size or (
+            self.max_bytes and self.bytes > self.max_bytes and len(self.data) > 1
+        ):
+            _, dropped = self.data.popitem(last=False)
+            self.bytes -= self._cost(dropped)
 
 
 def _snap(value):
@@ -188,8 +214,9 @@ class LocalWeather:
         self.cfg = config
         self.order_now = [config.short_model, config.nbm_model, config.gfs_model]
         self.order_daily = [config.nbm_model, config.gfs_model, config.short_model]
-        self.cache = LRU(5000)
-        self.search_cache = LRU(5000)
+        self.cache = LRU(5000, CACHE_BYTES)
+        self.search_cache = LRU(5000, SEARCH_CACHE_BYTES)
+        self._inflight = {}     # cache key -> the task fetching it, so a burst shares one fetch
         self.models = {}        # model -> {"horizon_hours", "checked", "error"}
         self.air_ok = None
         self.geocoder_ok = None
@@ -250,24 +277,54 @@ class LocalWeather:
 
         return await self._cached(key, 3600, datasets.AIR, fetch, health="local Open-Meteo air quality")
 
-    async def _cached(self, key, ttl, dataset, fetch, health="local Open-Meteo"):
+    async def _cached(self, key, ttl, dataset, fetch, health="local Open-Meteo", wait=None):
+        """A cached answer while it's fresh. Past that, one fetch per key no
+        matter how many requests arrive, and at most `wait` seconds for it:
+        then the older copy (within FALLBACK_MAX) or a 503 while the fetch
+        finishes in the background."""
         now = time.time()
         hit = self.cache.get(key)
         if hit and now - hit[1] < ttl:
             return hit[0], hit[1], dataset
+        limit = FALLBACK_MAX.get(dataset.name, 6 * 3600)
+        usable = hit if hit and now - hit[1] < limit else None
+        task = self._inflight.get(key)
+        if task is None:
+            task = asyncio.ensure_future(self._refresh(key, dataset, fetch, health))
+            self._inflight[key] = task
+            task.add_done_callback(lambda t, k=key: self._settled(k, t))
+        try:
+            body, fetched = await asyncio.wait_for(asyncio.shield(task), FIRST_WAIT if wait is None else wait)
+        except asyncio.TimeoutError:
+            if usable:
+                return usable[0], usable[1], dataset
+            raise Unavailable("still fetching this place from the local Open-Meteo; ask again shortly") from None
+        except (UpstreamError, ValueError) as exc:
+            if usable:
+                return usable[0], usable[1], dataset
+            raise Unavailable(str(exc)) from exc
+        return body, fetched, dataset
+
+    async def _refresh(self, key, dataset, fetch, health):
         try:
             body = await fetch()
         except (UpstreamError, ValueError) as exc:
             self.upstream.health.fail(health, exc)
             self.tracker.fail(dataset, exc)
-            limit = FALLBACK_MAX.get(dataset.name, 6 * 3600)
-            if hit and now - hit[1] < limit:
-                return hit[0], hit[1], dataset
-            raise Unavailable(str(exc)) from exc
+            raise
+        now = time.time()
         self.upstream.health.ok(health)
         self.cache.put(key, (body, now))
         self.tracker.ok(dataset, "openmeteo-local", now)
-        return body, now, dataset
+        return body, now
+
+    def _settled(self, key, task):
+        if self._inflight.get(key) is task:
+            del self._inflight[key]
+        # Read the outcome, so a fetch every waiter gave up on doesn't log
+        # "exception was never retrieved".
+        if not task.cancelled():
+            task.exception()
 
     async def search(self, query):
         params = clean_params(query, SEARCH_PARAMS)
