@@ -15,10 +15,18 @@ for a dataset a server carries walks the list in order:
    cache included.
 
 A server never says "wrong key": it goes silent instead, the same as when
-it's down. So when a keyed request times out, Isobar asks /v1/ping (which
-needs no key). If that answers, the server is up and the key is what's not
-working, and the server is skipped until its key is edited. A bad key costs
-one 5 second wait, not one per request.
+it's down. A server that's still fetching from upstream is silent too: a
+forecast for a new place can take it 10 to 25 seconds. So when a keyed
+request times out, Isobar asks /v1/ping (no key) and then /v1/status (keyed,
+answered from the server's memory, never waits on upstream). Ping answering
+and status not answering means the key is what's not working. Status
+answering means the server was only slow, which counts as an ordinary
+failure. A key marked not answering is skipped for 30 minutes, then tried
+again, or right away once the key is edited. A bad key costs one wait every
+30 minutes, not one per request.
+
+The refresh button clears server cooldowns, so a server that came back is
+used on the next tap instead of after the cooldown runs out.
 """
 
 import hashlib
@@ -42,6 +50,7 @@ TIMEOUT = (5, 5)            # connect, then silence while waiting: about 5 secon
 PING_TIMEOUT = (4, 4)
 COOLDOWN = 5 * 60
 FAILS_FOR_COOLDOWN = 3
+KEY_RECHECK = 30 * 60      # a key marked not answering gets tried again after this
 STATUS_TTL = 30 * 60
 MAX_BODY = 32 * 1024 * 1024
 
@@ -84,7 +93,7 @@ class State:
     def __init__(self):
         self.fails = 0
         self.cooldown_until = 0.0
-        self.key_bad = False
+        self.key_bad = 0.0          # when the key was marked not answering (unix time), 0 if it wasn't
         self.wait_until = 0.0
         self.last_ok = None
         self.last_error = None
@@ -112,14 +121,30 @@ def _state_file():
 
 
 def _load_bad_keys():
+    """{server id: when its key was marked}. Files from 1.10.0 and older hold a
+    plain list with no times; those count as marked now, so they get their
+    recheck 30 minutes after start instead of never."""
     try:
-        return set(json.loads(_state_file().read_text(encoding="utf-8")).get("key_bad") or [])
+        raw = json.loads(_state_file().read_text(encoding="utf-8")).get("key_bad") or {}
     except (OSError, ValueError, AttributeError):
-        return set()
+        return {}
+    now = time.time()
+    if isinstance(raw, list):
+        return {str(sid): now for sid in raw}
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for sid, when in raw.items():
+        try:
+            out[str(sid)] = min(float(when), now)
+        except (TypeError, ValueError):
+            continue
+    return out
 
 
 def _save_bad_keys():
-    bad = sorted(sid for sid, st in _states.items() if st.key_bad)
+    with _lock:
+        bad = {sid: st.key_bad for sid, st in _states.items() if st.key_bad}
     try:
         path = _state_file()
         tmp = path.with_suffix(".tmp")
@@ -137,8 +162,8 @@ def _state(server):
     with _lock:
         if not _bad_loaded:
             _bad_loaded = True
-            for sid in _load_bad_keys():
-                _states.setdefault(sid, State()).key_bad = True
+            for sid, when in _load_bad_keys().items():
+                _states.setdefault(sid, State()).key_bad = when
         return _states.setdefault(server_id(server), State())
 
 
@@ -163,7 +188,9 @@ class _Silent(Exception):
     """No answer at all: a timeout or a dropped connection."""
 
 
-def _get(server, path, params=None, keyed=True, timeout=TIMEOUT, raw=False):
+def _get(server, path, params=None, keyed=True, timeout=None, raw=False):
+    # TIMEOUT is read here, not bound as a default, so it can be changed after import.
+    timeout = TIMEOUT if timeout is None else timeout
     headers = {}
     if keyed:
         headers["Authorization"] = f"Bearer {server.get('key') or ''}"
@@ -192,16 +219,42 @@ def ping(server):
         return False
 
 
-def _failed(server, state, why, silent=False):
-    """A request to this server got nothing useful. Returns the state's new label."""
+def key_answers(server):
+    """True if the server answers a keyed /v1/status. That route is built from
+    the server's memory and never waits on upstream, so silence there means the
+    key, not a slow fetch. Any HTTP answer counts: the server only answers
+    working keys (a 429 included)."""
+    try:
+        _get(server, "/v1/status", timeout=PING_TIMEOUT)
+        return True
+    except _Silent:
+        return False
+    except FetchError:
+        return True
+
+
+def _key_not_answering(server, silent_was_status=False):
+    """After a keyed request went silent: is the key the problem? Only when the
+    server answers /v1/ping and then stays silent on a keyed /v1/status."""
+    if not server.get("key") or not ping(server):
+        return False
+    if silent_was_status:
+        return True
+    return not key_answers(server)
+
+
+def _failed(server, state, why, silent=False, silent_was_status=False):
+    """A request to this server got nothing useful."""
     with _lock:
         state.fails += 1
         state.last_error = why
-    if silent and server.get("key") and ping(server):
+    if silent and _key_not_answering(server, silent_was_status):
         with _lock:
-            state.key_bad = True
-        log.warning("server %s is up but isn't answering this key; skipping it until the key is edited",
-                    server["label"])
+            state.key_bad = time.time()
+            state.fails = 0
+            state.last_error = "key not answering"
+        log.warning("server %s is up but isn't answering this key; trying it again in %s minutes",
+                    server["label"], KEY_RECHECK // 60)
         _save_bad_keys()
         return
     with _lock:
@@ -211,10 +264,40 @@ def _failed(server, state, why, silent=False):
             log.info("server %s: three failures in a row, cooling down for 5 minutes (%s)", server["label"], why)
 
 
+def key_marked(state, now=None):
+    """True while a key marked not answering is still being skipped."""
+    now = time.time() if now is None else now
+    return bool(state.key_bad) and now - state.key_bad < KEY_RECHECK
+
+
 def usable(server, state=None, now=None):
     state = state or _state(server)
     now = time.time() if now is None else now
-    return not (state.key_bad or state.cooldown_until > now or state.wait_until > now)
+    return not (key_marked(state, now) or state.cooldown_until > now or state.wait_until > now)
+
+
+def skipped_because(server, now=None):
+    """Why the walk would pass over this server right now, or None."""
+    state = _state(server)
+    now = time.time() if now is None else now
+    if key_marked(state, now):
+        return "key not answering"
+    if state.cooldown_until > now:
+        return "cooling down"
+    if state.wait_until > now:
+        return "rate limited"
+    return None
+
+
+def retry_now():
+    """The user asked for a refresh: drop every server's cooldown and failure
+    count, so a server that came back is asked again now. A 429's wait and a
+    key marked not answering stay, since the server asked for the first and the
+    second only changes when the key does (or its 30 minutes run out)."""
+    with _lock:
+        for state in _states.values():
+            state.cooldown_until = 0.0
+            state.fails = 0
 
 
 def status_of(server, force=False):
@@ -228,7 +311,7 @@ def status_of(server, force=False):
             return state.status
         data = json.loads(body)
     except _Silent:
-        _failed(server, state, "status timed out", silent=True)
+        _failed(server, state, "status timed out", silent=True, silent_was_status=True)
         return None
     except (ValueError, FetchError):
         return state.status
@@ -275,10 +358,15 @@ def _try(server, path, params, need=None):
     stale = headers.get("X-Isobar-Stale") == "1"
     fetched = _parse_time(headers.get("X-Isobar-Fetched-At")) or time.time()
     with _lock:
+        was_marked = bool(state.key_bad)
+        state.key_bad = 0.0
         state.fails = 0
         state.last_ok = time.time()
         state.last_error = None
         state.stale = stale
+    if was_marked:
+        log.info("server %s answers this key again", server["label"])
+        _save_bad_keys()
     return Got(value, fetched, server["label"], headers.get("X-Isobar-Source"), stale,
                _parse_time(headers.get("X-Isobar-Upstream-Down-Since")))
 
@@ -304,6 +392,7 @@ def fetch(path, params, direct=None, ttl=300, stale_after=None, need=None):
 
     def walk():
         held = []
+        direct_error = None
         for server in servers:
             got = _try(server, path, params, need)
             if got is None:
@@ -322,11 +411,12 @@ def fetch(path, params, direct=None, ttl=300, stale_after=None, need=None):
                 held.append(got)
             except FetchError as exc:
                 log.info("%s direct: %s", path, exc)
+                direct_error = str(exc)
         if hit:
             held.append(hit[0])
         if held:
             return max(held, key=lambda g: g.fetched)
-        raise FetchError(f"{path}: no server answered" + ("" if direct_allowed() else ", and going direct is off"))
+        raise FetchError(_nothing_answered(path, servers, direct_error))
 
     got = _single_flight(("servers",) + key, walk)
     with _memo_lock:
@@ -334,6 +424,21 @@ def fetch(path, params, direct=None, ttl=300, stale_after=None, need=None):
             _memo.clear()
         _memo[key] = (got, time.time() + ttl)
     return got
+
+
+def _nothing_answered(path, servers, direct_error):
+    """The error when the walk comes back empty, naming what each source said,
+    so the screen shows why instead of only that it failed."""
+    parts = []
+    for server in servers:
+        state = _state(server)
+        why = skipped_because(server) or state.last_error or "no answer"
+        parts.append(f"{server.get('label') or server.get('address')}: {why}")
+    if not direct_allowed():
+        parts.append("going direct is off")
+    elif direct_error:
+        parts.append(f"direct: {direct_error}")
+    return f"{path}: no server answered ({'; '.join(parts)})"
 
 
 # ---------------------------------------------------------------- radar
@@ -396,7 +501,7 @@ def test(address, key):
     if status is not None:
         state = _state(server)
         with _lock:
-            state.key_bad = False
+            state.key_bad = 0.0
             state.cooldown_until = 0
             state.fails = 0
             state.status = status
@@ -420,7 +525,7 @@ def states():
         state = _state(server)
         if not server.get("enabled"):
             label = "off"
-        elif state.key_bad:
+        elif key_marked(state, now):
             label = "key"
         elif state.cooldown_until > now:
             label = "cooldown"

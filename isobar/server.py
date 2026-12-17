@@ -295,6 +295,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_weather(self, qs):
         lat, lon = _float(qs, "lat", -90, 90), _float(qs, "lon", -180, 180)
+        if _str(qs, "fresh") == "1":
+            # The refresh button: ask servers in cooldown again instead of
+            # waiting the cooldown out.
+            servers.retry_now()
         self._json(sources.weather_bundle(lat, lon))
 
     def api_alerts(self, qs):

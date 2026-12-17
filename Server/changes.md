@@ -1,5 +1,12 @@
 # Server changes
 
+2026.12.17 - Version bump
+
+* No relay changes. The relay version moves to 1.11.0 to match the app, since the server image workflow checks the tag against both.
+* Hosting guide: the "key not answering" entry says the app now rechecks on its own every 30 minutes, and no longer mistakes a slow server for a wrong key.
+
+Reasons for changes: the app's 1.11.0 release stops a slow server from being marked "key not answering" for good.
+
 2026.12.09 - Version bump
 
 * No server changes. The relay version moves to 1.10.0 to match the app, since the server image workflow checks the tag against both.

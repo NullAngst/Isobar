@@ -154,13 +154,14 @@ function setLocation(loc) {
   loadData();
 }
 
-async function loadData() {
+// fresh: the user tapped refresh, so servers in cooldown get asked again.
+async function loadData(fresh = false) {
   if (!state.loc) return;
   const seq = ++loadSeq;
   const { lat, lon } = state.loc;
   $('refresh').classList.add('spin');
   try {
-    const data = await api('/api/weather', { lat, lon });
+    const data = await api('/api/weather', { lat, lon, fresh: fresh ? 1 : undefined });
     if (seq !== loadSeq) return;
     const first = !state.data;
     state.data = data;
@@ -527,7 +528,7 @@ function bindSearch() {
   });
   $('place').addEventListener('click', () => input.focus());
   $('star').addEventListener('click', toggleSaved);
-  $('refresh').addEventListener('click', () => loadData());
+  $('refresh').addEventListener('click', () => loadData(true));
   $('strip').addEventListener('click', () => go('alerts'));
 }
 

@@ -1,5 +1,16 @@
 # Changes
 
+2026.12.17 - Server reliability fix
+
+* Fixed: a server that was only slow got marked "key not answering" and skipped until its key was edited, which outlived app restarts and only cleared by clearing the app's cache. A forecast for a new place, or alerts before the server has its zone shapes, can take a server 10 to 25 seconds while it fetches upstream. The app waits 5 seconds, then asked /v1/ping, which answers at once, and blamed the key. Now it also asks a keyed /v1/status, which the server answers from memory without waiting on upstream. If that answers, the key works and the server was slow, which counts as an ordinary failure.
+* A key marked not answering is tried again after 30 minutes instead of never, and the mark clears the moment the server answers. A bad key still costs one wait, now once per 30 minutes instead of once per edit. The saved marks from 1.10.0 and older load as marked at start, so they get the same 30 minute recheck.
+* The refresh button clears server cooldowns, so a server that came back is asked on that tap instead of after up to 5 minutes. A 429's wait still stands, since the server asked for it. The 10 minute refresh and resuming the app don't clear anything.
+* "No server answered" now says why for each source, for example "/v1/forecast: no server answered (VPS: key not answering; direct: api.open-meteo.com/v1 is backing off for 300s)", instead of only that nothing answered.
+* Server request timeouts in servers.py are read when each request is made, not when the module loads.
+* The version moves to 1.11.0, along with the server relay, since the server image workflow checks both.
+
+Reasons for changes: the Android app sat on "Forecast unavailable" with "no server answered" for both forecast and alerts, refresh did nothing, and only force stopping the app and clearing its cache brought the server back.
+
 2026.12.09 - Linux packaging fix
 
 * The Linux builds (AppImage and `.tar.gz`) no longer carry the build runner's copies of libstdc++, libgcc_s, libgbm, libva, fontconfig, freetype, harfbuzz, libX11 and the rest of the AppImage project's excludelist. `HOST_LIBS` in `isobar.spec` drops them, so the user's own system provides them.
