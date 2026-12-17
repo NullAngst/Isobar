@@ -15,7 +15,9 @@ from isobar.net import FetchError
 
 class FakeRelay:
     """A tiny stand-in for an Isobar Server. mode: ok, stale, silent (no
-    answer to keyed requests, ping still answers), down (nothing answers), 429."""
+    answer to keyed requests, ping still answers), slow (right key, but data
+    takes longer than the app waits, like a cold forecast; status still answers
+    at once), down (nothing answers), 429."""
 
     def __init__(self, name, key="right-key-right-key"):
         self.name = name
@@ -49,6 +51,8 @@ class FakeRelay:
                     return
                 if self.path.startswith("/v1/status"):
                     return self.reply({"name": relay.name, "capabilities": {"radar": False}, "datasets": {}})
+                if relay.mode == "slow":
+                    time.sleep(2)
                 self.reply({"from": relay.name}, stale=relay.mode == "stale")
 
             def reply(self, data, stale=False):
@@ -84,6 +88,9 @@ class Walk(unittest.TestCase):
         self.b = FakeRelay("Home")
         servers._states.clear()
         servers.forget_memo()
+        # Each test starts with no saved "key not answering" marks.
+        servers._state_file().unlink(missing_ok=True)
+        servers._bad_loaded = True
         self.direct_calls = 0
 
     def tearDown(self):
@@ -160,6 +167,62 @@ class Walk(unittest.TestCase):
         self.assertEqual(self.fetch().via, "Home")
         self.assertLess(time.monotonic() - started, first, "no second wait on a bad key")
         self.assertEqual(len(self.a.hits), hits, "the bad-key server isn't asked again")
+
+    def test_slow_server_is_not_a_bad_key(self):
+        # A relay fetching a cold forecast upstream stays silent past the app's
+        # wait while /v1/ping and /v1/status answer at once. That's a slow
+        # server, not a wrong key, and must not get it skipped.
+        self.a.mode = "slow"
+        self.use(self.a.entry(), self.b.entry())
+        self.assertEqual(self.fetch().via, "Home")
+        state = servers._state(self.a.entry())
+        self.assertFalse(state.key_bad, "a slow answer is not a wrong key")
+        self.assertEqual(state.fails, 1)
+        self.assertNotEqual(servers.states()[0]["state"], "key")
+        self.a.mode = "ok"
+        self.assertEqual(self.fetch().via, "VPS", "asked again on the next request")
+
+    def test_bad_key_is_tried_again_after_the_recheck_time(self):
+        entry = self.a.entry()
+        self.use(entry, self.b.entry())
+        servers._state(entry).key_bad = time.time() - servers.KEY_RECHECK - 1
+        self.assertTrue(servers.usable(entry))
+        self.assertEqual(self.fetch().via, "VPS")
+        self.assertFalse(servers._state(entry).key_bad, "an answer clears the mark")
+        with open(servers._state_file(), encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["key_bad"], {})
+
+    def test_old_state_file_still_loads_with_a_recheck(self):
+        entry = self.a.entry()
+        sid = servers.server_id(entry)
+        servers._state_file().write_text(json.dumps({"key_bad": [sid]}), encoding="utf-8")
+        servers._bad_loaded = False
+        state = servers._state(entry)
+        self.assertTrue(servers.key_marked(state))
+        self.assertFalse(servers.key_marked(state, now=time.time() + servers.KEY_RECHECK + 1))
+
+    def test_refresh_clears_cooldowns_but_not_429_waits(self):
+        entry, other = self.a.entry(), self.b.entry()
+        self.use(entry, other)
+        servers._state(entry).cooldown_until = time.time() + 300
+        servers._state(other).wait_until = time.time() + 300
+        servers.retry_now()
+        self.assertTrue(servers.usable(entry))
+        self.assertFalse(servers.usable(other), "the server asked for the 429 wait")
+
+    def test_nothing_answered_says_why(self):
+        self.a.mode = "down"
+        self.use(self.a.entry(), self.b.entry(key="wrong-key-wrong-key"))
+
+        def failing():
+            raise FetchError("api.open-meteo.com/v1 is backing off for 300s", 503)
+
+        with self.assertRaises(FetchError) as caught:
+            servers.fetch("/v1/forecast", {"latitude": 35}, failing, ttl=60)
+        message = str(caught.exception)
+        self.assertIn("VPS: no answer", message)
+        self.assertIn("Home: key not answering", message)
+        self.assertIn("direct: api.open-meteo.com/v1 is backing off", message)
 
     def test_429_waits(self):
         self.a.mode = "429"
