@@ -140,5 +140,18 @@ class Collect(unittest.TestCase):
         self.assertEqual([n["id"] for n in later], ["outage"])
 
 
+class StateFile(unittest.TestCase):
+    def test_moves_out_of_the_cache_folder_once(self):
+        from isobar import paths
+        new = paths.config_dir() / "notify-seen.json"
+        old = paths.cache_dir() / "notify-seen.json"
+        new.unlink(missing_ok=True)
+        old.write_text('{"x": ["Tornado Warning", 1, 2]}', encoding="utf-8")
+        self.assertEqual(paths.notify_state_file(), new)
+        self.assertFalse(old.exists(), "clearing the cache can no longer forget what already notified")
+        self.assertIn("Tornado Warning", new.read_text(encoding="utf-8"))
+        new.unlink()
+
+
 if __name__ == "__main__":
     unittest.main()

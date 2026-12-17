@@ -1838,6 +1838,10 @@ export function initRadar(container) {
     if (e.key === 'ArrowRight') step(1);
   });
 
+  // A loop nobody can see only burns battery: stop it when the window or app
+  // goes to the background. Play picks it up again.
+  document.addEventListener('visibilitychange', () => { if (document.hidden && playing) stop(); });
+
   setInterval(() => {
     if (state.view !== 'radar' || document.hidden) return;
     if (Date.now() - lastBuild > refreshAfter() && !product().field) rebuild({ keepIndex: !playing });

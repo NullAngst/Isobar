@@ -38,6 +38,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 import requests
 
@@ -491,6 +492,10 @@ def test(address, key):
     since a server never says it."""
     server = settings._server({"address": address, "key": key, "label": ""})
     if server is None:
+        parsed = urlparse(str(address or "").strip())
+        if parsed.scheme == "http" and parsed.hostname and not settings.local_host(parsed.hostname):
+            return {"ok": False, "message": "Plain http is only allowed for a server on your own network, "
+                                            "since the key would cross the internet unencrypted. Use https."}
         return {"ok": False, "message": "That address isn't a web address Isobar can use."}
     up = ping(server)
     try:

@@ -12,6 +12,35 @@ class Settings(unittest.TestCase):
         except OSError:
             pass
 
+    def test_http_servers_only_on_your_own_network(self):
+        # A key sent over plain http can be read on every network it crosses.
+        entries = [{"address": a, "key": "k" * 20} for a in (
+            "http://192.168.1.3:8787", "http://nas:8787", "http://box.local", "http://100.101.2.3:8787",
+            "http://[fd00::5]:8787", "http://weather.example.net", "http://8.8.8.8:8787", "https://weather.example.net")]
+        saved = [s["address"] for s in settings.save({"servers": entries})["servers"]]
+        self.assertEqual(saved, ["http://192.168.1.3:8787", "http://nas:8787", "http://box.local",
+                                 "http://100.101.2.3:8787", "http://[fd00::5]:8787", "https://weather.example.net"])
+        settings.save({"servers": []})
+
+    def test_load_hands_out_copies(self):
+        settings.save({"units": "metric"})
+        first = settings.load()
+        first["units"] = "us"
+        first["radar_layers"]["warnings"] = False
+        again = settings.load()
+        self.assertEqual(again["units"], "metric", "changing what load() returned changes nothing stored")
+        self.assertTrue(again["radar_layers"]["warnings"])
+
+    def test_load_sees_a_file_changed_behind_its_back(self):
+        import json
+        settings.save({"units": "metric"})
+        settings.load()
+        data = json.loads(settings._file().read_text(encoding="utf-8"))
+        data["units"] = "us"
+        data["clock"] = "24"  # a different size too, so the change shows even within one clock tick
+        settings._file().write_text(json.dumps(data, indent=2), encoding="utf-8")
+        self.assertEqual(settings.load()["clock"], "24")
+
     def test_defaults(self):
         s = settings.load()
         self.assertEqual(s["units"], "us")

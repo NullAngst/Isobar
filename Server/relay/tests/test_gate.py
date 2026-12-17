@@ -143,6 +143,17 @@ class RateLimit(GateTest):
         self.assertIn(b"Retry-After:", got)
 
 
+class TileBucket(GateTest):
+    config_changes = {"rate_limit": 10}
+
+    async def test_radar_tiles_dont_use_up_the_data_budget(self):
+        for _ in range(15):
+            got, _ = await self.call("/v1/radar/20261120-183805/5/8/12.png")
+            self.assertNotIn(b"429", got[:20], "a radar loop stays inside its own, larger bucket")
+        got, _ = await self.call("/v1/status")
+        self.assertTrue(got.startswith(b"HTTP/1.1 200"), "forecasts and alerts still have their budget")
+
+
 class NoHttps(GateTest):
     config_changes = {"require_https": False}
 

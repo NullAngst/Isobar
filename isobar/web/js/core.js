@@ -111,8 +111,22 @@ function deepMerge(target, patch) {
   return target;
 }
 
+// Only web links leave the app. The fallback used to open whatever the server
+// had just refused, and in the Android WebView a javascript: link opened that
+// way runs inside Isobar's own page.
+function webLink(url) {
+  try {
+    const u = new URL(url);
+    return (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export function openExternal(url) {
-  api('/api/open', {}, { method: 'POST', body: JSON.stringify({ url }) }).catch(() => window.open(url, '_blank'));
+  const href = webLink(url);
+  if (!href) return;
+  api('/api/open', {}, { method: 'POST', body: JSON.stringify({ url: href }) }).catch(() => window.open(href, '_blank', 'noopener'));
 }
 
 let toastTimer = null;

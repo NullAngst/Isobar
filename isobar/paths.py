@@ -45,3 +45,18 @@ def cache_dir() -> Path:
     path = _platform_dir("cache")
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def notify_state_file() -> Path:
+    """Which alerts have already notified. Kept with the settings, not in the
+    cache: Android clears an app's cache when storage runs low (and "Clear
+    cache" does too), and losing this file means a ping for every alert that's
+    still active. A copy left in the cache folder by 1.x is moved over once."""
+    path = config_dir() / "notify-seen.json"
+    old = cache_dir() / "notify-seen.json"
+    if not path.exists() and old.exists():
+        try:
+            old.replace(path)
+        except OSError:
+            return old
+    return path

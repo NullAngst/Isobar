@@ -54,7 +54,7 @@ install -m 0755 .build/release/Run "$OUT/bin/geocoding-api"
 if [ -f /usr/libexec/swift/linux/swift-backtrace-static ]; then
     install -m 0755 /usr/libexec/swift/linux/swift-backtrace-static "$OUT/bin/swift-backtrace"
 fi
-if ldd "$OUT/bin/geocoding-api" | grep -q 'not found'; then
+if grep -q 'not found' < <(ldd "$OUT/bin/geocoding-api"); then
     printf 'install.sh: geocoding-api is missing libraries:\n' >&2
     ldd "$OUT/bin/geocoding-api" | grep 'not found' >&2
     exit 1

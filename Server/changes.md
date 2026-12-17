@@ -1,5 +1,23 @@
 # Server changes
 
+2026.12.17 - 2.0: Speed, memory and hardening
+
+* A forecast for a new place no longer holds the app past its 5 second wait. The relay waits up to 4 seconds on the local Open-Meteo, then answers with the cached copy if it has one, or a 503 so the app moves straight on, while the fetch finishes in the background for the next request.
+* Requests for the same forecast, air quality or overlay share one fetch. Before, every request that arrived while a place was being fetched started its own three-model fetch.
+* The forecast cache is capped at 128 MB of answers, and place search at 32 MB, on top of the 5000 entry limit. 5000 forecasts at around 60 KB each could take most of a small VPS's memory.
+* Alert polls parse the national feed, build the search tree and write alerts.json off the event loop, so a busy alert day doesn't stall every request for a moment each minute.
+* NWWS-OI products arriving within a second go into the snapshot together. An outbreak sends dozens a minute, and rebuilding the national snapshot for each one kept the relay busy doing little else.
+* Radar tiles get their own rate-limit bucket, ten times the size of the per-key limit, so a radar loop (a couple of hundred tiles) can't use up the budget forecasts and alerts need.
+* An alerts request waits at most 3 seconds on the NWS /points lookup it uses until the zone shapes have downloaded. Past that it answers with the alerts whose polygons hold the point.
+* Downloaded zone files are written off the event loop.
+* compose.yml: a new `RELAY_BIND` setting picks which address the relay port listens on. The default stays 0.0.0.0, for a proxy on another machine. Set 127.0.0.1 when the proxy runs on the same box, and nothing else can reach the relay at all.
+* compose.yml: the radar and geocoding containers drop every Linux capability and can't gain new privileges. The Open-Meteo containers can't gain new privileges.
+* mrms.sh refuses a bucket listing entry that isn't shaped like an MRMS file, since the key and frame id end up in a URL and a folder name.
+* geocoding/install.sh: the missing-library check no longer pipes into `grep -q` under pipefail (shellcheck SC2337).
+* The relay version moves to 2.0.0 to match the app.
+
+Reasons for changes: a full review of the server for bugs, security faults and wasted work, released together with the app as 2.0.
+
 2026.12.17 - Version bump
 
 * No relay changes. The relay version moves to 1.11.0 to match the app, since the server image workflow checks the tag against both.

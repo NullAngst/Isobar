@@ -59,11 +59,11 @@ def check_alerts(files_dir, cache_dir):
     _setup(files_dir, cache_dir)
     from . import settings
     from .notify import AlertWatcher, collect
-    from .paths import cache_dir as cache_path
+    from .paths import notify_state_file
 
     with _check_lock:
         if _watcher is None:
-            _watcher = AlertWatcher(path=str(cache_path() / "notify-seen.json"))
+            _watcher = AlertWatcher(path=str(notify_state_file()))
         prefs = settings.load()
         try:
             notices = collect(_watcher, prefs)

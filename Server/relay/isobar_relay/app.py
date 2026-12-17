@@ -9,7 +9,10 @@ Order of checks, each one ending in silence when it fails:
 5. /v1/ping answers here, with no key.
 6. Everything else needs a working key (Authorization: Bearer, or ?key= on radar tiles).
 
-Then the per-key rate limit, the only refusal anyone ever sees (429).
+Then the per-key rate limit, the only refusal anyone ever sees (429). Radar
+tiles have their own bucket, TILE_RATE_FACTOR times the size, since one radar
+loop is a couple of hundred tiles and would otherwise use up the budget the
+forecast and alerts need.
 """
 
 import asyncio
@@ -46,6 +49,12 @@ ROUTES = [
 ]
 KEY_RELOAD_EVERY = 10
 JSON = "application/json"
+TILE_RATE_FACTOR = 10
+# How long an alerts request waits on the NWS /points lookup for its zones
+# (only needed until the zone shapes have downloaded). Past this it answers
+# with the alerts whose polygons hold the point, rather than run into the
+# app's 5 second limit.
+ZONES_WAIT = 3.0
 
 
 def _match(path):
@@ -83,6 +92,7 @@ class Relay:
         self.silence = Silence(config.silent_hold_seconds, config.silent_hold_max)
         self.fails = AuthFailures(config.auth_fail_limit)
         self.limiter = RateLimiter(config.rate_limit)
+        self.tile_limiter = RateLimiter(config.rate_limit * TILE_RATE_FACTOR)
         self.health = Health()
         self.upstream = Upstream(config.upstream_agent, self.health)
         self.tracker = datasets.Tracker()
@@ -177,7 +187,7 @@ class Relay:
             else:
                 log.info("wrong key from %s", ip)
             await self.silence.drop(request)
-        wait = self.limiter.take(label)
+        wait = (self.tile_limiter if name == "radar_tile" else self.limiter).take(label)
         if wait:
             log.info("rate limit: %s, retry in %ss", label, wait)
             return web.Response(status=429, headers={"Retry-After": str(wait), "Cache-Control": "private"})
@@ -237,8 +247,8 @@ class Relay:
             return zones
         # Shapes not downloaded yet: the NWS /points answer names the point's zones.
         try:
-            info = await self.obs.point(lat, lon)
-        except UpstreamError:
+            info = await asyncio.wait_for(asyncio.shield(self.obs.point(lat, lon)), ZONES_WAIT)
+        except (UpstreamError, asyncio.TimeoutError):
             return frozenset()
         return frozenset((info or {}).get("zones") or ())
 

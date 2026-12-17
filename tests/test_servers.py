@@ -241,6 +241,11 @@ class Walk(unittest.TestCase):
         res = servers.test(self.a.address, self.a.key)
         self.assertIn("No answer", res["message"])
 
+    def test_test_button_explains_plain_http(self):
+        res = servers.test("http://weather.example.net", "k" * 20)
+        self.assertFalse(res["ok"])
+        self.assertIn("only allowed for a server on your own network", res["message"])
+
     def test_user_agent_names_isobar_and_the_platform(self):
         self.assertRegex(servers.user_agent(), r"^Isobar/\d+\.\d+\.\d+ \(\w+\)$")
 

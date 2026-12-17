@@ -281,9 +281,9 @@ class Alerts:
         except OSError as exc:
             log.warning("alerts: could not save the snapshot: %s", exc)
 
-    def _rebuild(self, save=True):
-        """The snapshot: the last feed copy, minus what NWWS-OI says ended, plus
-        what NWWS-OI added that the feed doesn't have yet."""
+    def _compose(self):
+        """The snapshot's features: the last feed copy, minus what NWWS-OI says
+        ended, plus what NWWS-OI added that the feed doesn't have yet."""
         features, fetched, source = self.base
         present = set()
         kept = []
@@ -295,11 +295,29 @@ class Alerts:
             kept.append(feat)
         extra = [feature for key, (feature, _) in self.overlay.items() if key not in present]
         self.version += 1
-        self.snapshot = Snapshot(kept + extra, fetched, source, self.version)
+        return kept + extra, fetched, source, self.version
+
+    def _install(self, snapshot):
+        self.snapshot = snapshot
         self._map_cache.clear()
-        self.tracker.ok(datasets.ALERTS, source, fetched)
+        self.tracker.ok(datasets.ALERTS, snapshot.source, snapshot.fetched_at)
+
+    def _rebuild(self, save=True):
+        self._install(Snapshot(*self._compose()))
         if save:
             self._save()
+
+    async def _rebuild_async(self, save=True):
+        """The same, with the heavy parts (building every polygon and the
+        search tree, writing several MB of JSON) off the event loop, so a
+        busy alert day doesn't stall every request for a moment each minute."""
+        features, fetched, source, version = self._compose()
+        snapshot = await asyncio.to_thread(Snapshot, features, fetched, source, version)
+        # An NWWS-OI update may have rebuilt from the same base meanwhile; the newer one stands.
+        if version == self.version:
+            self._install(snapshot)
+        if save:
+            await asyncio.to_thread(self._save)
 
     def _confirm(self, now):
         """The feed answered 304: the copy is still current as of now."""
@@ -361,12 +379,13 @@ class Alerts:
             self.unchanged += 1
             if self._prune_overlay(now, nws_checked=True):
                 self.base = (self.base[0], now, "nws")
-                self._rebuild(save=False)
+                await self._rebuild_async(save=False)
             else:
                 self._confirm(now)
         else:
             try:
-                data = json.loads(answer.body)
+                # The national feed runs to several MB on a busy day; parse it off the event loop.
+                data = await asyncio.to_thread(json.loads, answer.body)
                 features = [f for f in data.get("features") or [] if isinstance(f, dict)]
             except (ValueError, AttributeError) as exc:
                 self.upstream.health.fail("NWS alerts", f"bad JSON: {exc}")
@@ -379,7 +398,7 @@ class Alerts:
             self.base = (features, now, "nws")
             self.etag, self.modified = answer.etag, answer.modified
             self._prune_overlay(now, nws_checked=True)
-            self._rebuild(save=True)
+            await self._rebuild_async(save=True)
         if self.polls >= 10:
             log.info("NWS alerts: %s of the last %s polls came back 304 Not Modified", self.unchanged, self.polls)
             self.polls = self.unchanged = 0
@@ -407,7 +426,7 @@ class Alerts:
             log.warning("alerts: serving IEM's current warnings while the NWS feed is down")
         self.base = (features, now, "iem")
         self._prune_overlay(now, nws_checked=False)
-        self._rebuild(save=True)
+        await self._rebuild_async(save=True)
 
     # ------------------------------------------------------------ NWWS-OI
 

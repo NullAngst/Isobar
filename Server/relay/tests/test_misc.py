@@ -1,8 +1,10 @@
 """Zone file picking, radar tile paths and NWWS-OI parsing."""
 
+import asyncio
 import os
 import unittest
 from datetime import date
+from unittest import mock
 
 from isobar_relay import radar as radar_mod
 from isobar_relay.zones import file_date, pick_file, ugc_for
@@ -57,6 +59,29 @@ class RadarTiles(unittest.TestCase):
         self.assertIsNone(self.radar.tile("../../etc", "5", "8", "12"))
         self.assertTrue(self.radar.available())
         self.assertTrue(radar_mod.BLANK.startswith(b"\x89PNG"))
+
+
+class NwwsBatching(unittest.IsolatedAsyncioTestCase):
+    async def test_products_in_a_burst_make_one_update(self):
+        from isobar_relay import nwws
+        from isobar_relay.upstream import Health
+
+        calls = []
+
+        class FakeAlerts:
+            def nwws_update(self, add, remove):
+                calls.append((dict(add), list(remove)))
+
+        ingest = nwws.Ingester(make_config(), FakeAlerts(), Health())
+        with mock.patch.object(nwws, "BATCH_SECONDS", 0.05):
+            ingest.queue({"A": {"n": 1}}, [])
+            ingest.queue({}, ["A"])            # ended after the update: ended
+            ingest.queue({}, ["B"])
+            ingest.queue({"B": {"n": 2}}, [])  # updated after the end: back
+            ingest.queue({"C": {"n": 3}}, [])
+            self.assertEqual(calls, [], "nothing until the batch closes")
+            await asyncio.sleep(0.15)
+        self.assertEqual(calls, [({"B": {"n": 2}, "C": {"n": 3}}, ["A"])])
 
 
 class NwwsParsing(unittest.TestCase):
