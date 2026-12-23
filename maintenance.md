@@ -99,4 +99,4 @@ With no servers in Settings, none of this code runs, so a release that only touc
 
 ## Making a release after maintenance
 
-Bump `__version__` in `isobar/__init__.py`, add an entry to `CHANGELOG.md`, then follow "Making a release" in the README.
+Add an entry to `CHANGELOG.md`, then follow "Making a release" in the README. The version comes from the tag, so nothing in the code needs a bump.

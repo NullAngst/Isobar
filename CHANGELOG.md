@@ -25,7 +25,7 @@ Format: [Better Changelogs](https://github.com/NullAngst/Better_Changelogs)
 * Fixed the day name cut off at the right edge of the timeline, and the popup running off the left edge on narrow phones.
 * Fixed a bar of unloaded map at the bottom of Radar and Outlooks after a warning ends.
 * Changed the changelogs to CHANGELOG.md in the Better Changelogs format, with every old entry kept.
-* The version moves to 2.1.0, along with the server relay, since the server image workflow checks both.
+* Changed release builds to take their version from the release tag, so nothing in the code needs a bump first. A copy run from source says "dev". Test builds from main carry the newest release's number plus "-dev".
 
 Why: The popup closed before it could be read, a phone stayed on the old town after "Use my location", and Now showed a winter storm warning twice. A review of the app for those turned up the rest.
 

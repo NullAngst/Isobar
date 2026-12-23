@@ -4,7 +4,7 @@
 import re
 import sys
 
-# The version lives in one place, isobar/__init__.py, and the macOS bundle reads it from there.
+# The macOS bundle takes its version from isobar/__init__.py, where packaging/stamp_version.sh puts the release tag's.
 VERSION = re.search(r'__version__\s*=\s*"([^"]+)"', open("isobar/__init__.py", encoding="utf-8").read()).group(1)
 
 if sys.platform == "win32":

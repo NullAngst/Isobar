@@ -268,7 +268,8 @@ class Walk(unittest.TestCase):
         self.assertIn("only allowed for a server on your own network", res["message"])
 
     def test_user_agent_names_isobar_and_the_platform(self):
-        self.assertRegex(servers.user_agent(), r"^Isobar/\d+\.\d+\.\d+ \(\w+\)$")
+        # A release, a test build, or a copy run from source. Relays go by the "Isobar/" part.
+        self.assertRegex(servers.user_agent(), r"^Isobar/(dev|\d+\.\d+\.\d+(-dev)?) \(\w+\)$")
 
 
 class SettingsShape(unittest.TestCase):

@@ -2,12 +2,13 @@
 
 Format: [Better Changelogs](https://github.com/NullAngst/Better_Changelogs)
 
-## 2026.12.23 - v2.1.0 - Version bump
+## 2026.12.23 - v2.1.0 - Version from the release tag
 
-* No relay changes. The relay version moves to 2.1.0 to match the app, since the server image workflow checks the tag against both.
+* Changed the relay image to take its version from the release tag. A relay built from source says "dev", in its log and in /v1/status.
 * This file moved from changes.md to CHANGELOG.md, in the Better Changelogs format.
+* Nothing else in the relay changed, so there's no need to update a server for this one.
 
-Why: The app's 2.1.0 release couldn't build its server images while the relay still said 2.0.0.
+Why: The image build refused the 2.1.0 tag because the relay's own version line still said 2.0.0.
 
 ## 2026.12.17 - v2.0.0 - Speed, memory and hardening
 

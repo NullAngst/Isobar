@@ -243,23 +243,26 @@ The workflow in `.github/workflows/build.yml` builds Linux (as a folder and an A
 
 The Android build needs a signing key in the repo's secrets first. That's a one-time setup, covered in "Signing the Android app". Until it's done, the Android job fails with a message pointing there, and the desktop builds still go through.
 
-1. Bump the version in `isobar/__init__.py`. The macOS bundle and the Android build both read it from there, and the release job refuses a tag that doesn't match it.
-2. Add an entry to `CHANGELOG.md`.
-3. Commit and push, or upload the changed files through the web UI.
-4. Go to Releases, then "Draft a new release".
-5. Under "Choose a tag", type a new tag like `v1.7.0` and pick "Create new tag on publish". Give the release a title and notes.
-6. Click "Publish release". Nothing builds yet, which is expected.
-7. Go to Actions and click "Build and release" in the list on the left.
-8. Click "Run workflow". Under "Use workflow from", switch to the Tags tab and pick the tag you just made. Click the green "Run workflow".
-9. Wait. The checks run first, then all four builds in parallel, roughly 10 to 15 minutes in all. If the checks fail, nothing builds.
-10. Refresh the release page. The `.AppImage` and its `.zsync` update file, the `.tar.gz`, two `.zip` files, the `.apk` and its `.apk.sigstore.json` attestation are attached.
+The version comes from the tag. The workflow writes it into its own copy of the code before each build (`packaging/stamp_version.sh`), so there's no number to bump. The `__version__` lines in the repo say `dev`, and that's what a copy run from source shows.
 
-11. Server images, if anything under `Server/` changed: bump `__version__` in `Server/relay/isobar_relay/__init__.py` to the same version, add an entry to `Server/CHANGELOG.md`, then in Actions click "Build server images", "Run workflow", and pick the same tag. It builds the relay, geocoding and radar images for x86 and ARM, each on its own kind of runner, then joins the two under `latest` and the tag in the GitHub container registry. The per-CPU tags it pushes along the way (`v1.8.0-amd64`, `v1.8.0-arm64`) are only the pieces the join uses. The geocoder compiles from source, so expect that job to take the longest.
-11.5. The first time only: GitHub makes new container packages private. Go to your profile, Packages, open each of `isobar-relay`, `isobar-geocoding` and `isobar-radar`, then Package settings, Change visibility, Public. Otherwise nobody else can pull them.
+1. Add an entry to `CHANGELOG.md`.
+2. Commit and push, or upload the changed files through the web UI.
+3. Go to Releases, then "Draft a new release".
+4. Under "Choose a tag", type a new tag like `v2.1.0` and pick "Create new tag on publish". It has to be three numbers, since Android needs one that rises with every release. Give the release a title and notes.
+5. Click "Publish release". Nothing builds yet, which is expected.
+6. Go to Actions and click "Build and release" in the list on the left.
+7. Click "Run workflow". Under "Use workflow from", switch to the Tags tab and pick the tag you just made. Click the green "Run workflow".
+8. Wait. The checks run first, then all four builds in parallel, roughly 10 to 15 minutes in all. If the checks fail, nothing builds.
+9. Refresh the release page. The `.AppImage` and its `.zsync` update file, the `.tar.gz`, two `.zip` files, the `.apk` and its `.apk.sigstore.json` attestation are attached.
 
-If the release job fails right away, read its message. It says whether you ran it on a branch instead of a tag, whether no release exists for that tag yet, or whether the tag doesn't match the version in `isobar/__init__.py`. Running it again on the same tag replaces the files that are already attached, so a rerun after a failed build is safe.
+10. Server images, if anything under `Server/` changed: add an entry to `Server/CHANGELOG.md` before you make the tag, then in Actions click "Build server images", "Run workflow", and pick the same tag. It builds the relay, geocoding and radar images for x86 and ARM, each on its own kind of runner, then joins the two under `latest` and the tag in the GitHub container registry. The per-CPU tags it pushes along the way (`v1.8.0-amd64`, `v1.8.0-arm64`) are only the pieces the join uses. The geocoder compiles from source, so expect that job to take the longest.
+10.5. The first time only: GitHub makes new container packages private. Go to your profile, Packages, open each of `isobar-relay`, `isobar-geocoding` and `isobar-radar`, then Package settings, Change visibility, Public. Otherwise nobody else can pull them.
 
-For a test build without a release, run the workflow on `main` instead of a tag. The builds show up as artifacts at the bottom of that run's page, and the release job fails with the "not a tag" message, which is expected.
+If the run fails right away, read the message on its summary page. It says whether you ran it on a branch instead of a tag, whether no release exists for that tag yet, or whether the tag isn't a version like `v2.1.0`. Running it again on the same tag replaces the files that are already attached, so a rerun after a failed build is safe.
+
+If you change something after making the tag, the tag still points at the old code. Delete the release and the tag, then make both again. Deleting only the release leaves the old tag behind.
+
+For a test build without a release, run the workflow on `main` instead of a tag. It gets the newest release's number plus `-dev`, so the test APK installs over that release. The builds show up as artifacts at the bottom of that run's page, and the release job fails with the "not a tag" message, which is expected.
 
 ### Building the AppImage yourself
 
