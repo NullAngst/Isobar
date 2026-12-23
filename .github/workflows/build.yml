@@ -2,8 +2,9 @@ name: Build and release
 
 # Builds only when run by hand: Actions, "Build and release", "Run workflow",
 # then pick a tag under "Use workflow from". The release must already exist
-# for that tag (make it on the Releases page first). Pushes to main and pull
-# requests only run the checks. Pushing a tag does nothing.
+# for that tag (make it on the Releases page first). The version comes from the
+# tag, so nothing in the code needs a bump. Pushes to main and pull requests
+# only run the checks. Pushing a tag does nothing.
 on:
   push:
     branches: [main]
@@ -19,6 +20,8 @@ jobs:
   checks:
     name: Checks
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -51,18 +54,25 @@ jobs:
           done
 
       - name: Shellcheck the packaging scripts
-        run: shellcheck packaging/appimage/build-appimage.sh packaging/appimage/AppRun
+        run: shellcheck packaging/stamp_version.sh packaging/appimage/build-appimage.sh packaging/appimage/AppRun
 
-      # On a tag, the version has to match before twenty minutes of builds start.
-      - name: Check the tag matches the version
-        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag'
+      # A release build is the tag's version. A test build on a branch is the
+      # newest release's number plus -dev, so its APK still installs over that
+      # release. Trying it here stops a badly named tag before the builds start.
+      - name: Take the version from the tag
+        id: version
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' isobar/__init__.py)"
-          tag="${GITHUB_REF_NAME#[vV]}"
-          if [ "$tag" != "$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in isobar/__init__.py. Bump the version or pick the right tag."
-            exit 1
+          version="$GITHUB_REF_NAME"
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            newest="$(gh release view --json tagName --jq .tagName || true)"
+            version="${newest:-v0.0.1}-dev"
           fi
+          bash packaging/stamp_version.sh "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.name }}
@@ -83,6 +93,13 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v4
+
+      # Only in this job's checkout. Nothing is committed.
+      - name: Put the version in the code
+        shell: bash
+        env:
+          VERSION: ${{ needs.checks.outputs.version }}
+        run: bash packaging/stamp_version.sh "$VERSION"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -107,7 +124,12 @@ jobs:
 
       - name: Smoke test (Linux)
         if: runner.os == 'Linux'
-        run: ./dist/Isobar/Isobar --version
+        env:
+          VERSION: ${{ needs.checks.outputs.version }}
+        run: |
+          got="$(./dist/Isobar/Isobar --version)"
+          echo "$got"
+          [ "$got" = "Isobar ${VERSION#[vV]}" ] || { echo "::error::The build says '$got', not ${VERSION#[vV]}."; exit 1; }
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
@@ -156,6 +178,13 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v4
+
+      # Only in this job's checkout. Nothing is committed.
+      - name: Put the version in the code
+        shell: bash
+        env:
+          VERSION: ${{ needs.checks.outputs.version }}
+        run: bash packaging/stamp_version.sh "$VERSION"
 
       - name: Set up Java
         uses: actions/setup-java@v4

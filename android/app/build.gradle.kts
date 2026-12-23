@@ -9,7 +9,9 @@ plugins {
 val repoRoot: File = rootProject.projectDir.parentFile
 
 // Version comes from isobar/__init__.py, so desktop and Android always match.
-// 1.2.3 becomes versionCode 10203, which keeps rising with every release.
+// Release builds have the tag's number there (packaging/stamp_version.sh).
+// 1.2.3 becomes versionCode 10203, which keeps rising with every release. A
+// build from source says "dev", which becomes 1, the lowest Android takes.
 val isobarVersion: String = Regex("""__version__\s*=\s*"([^"]+)"""")
     .find(repoRoot.resolve("isobar/__init__.py").readText())
     ?.groupValues?.get(1) ?: "0.0.0"
@@ -17,6 +19,7 @@ val isobarVersionCode: Int = isobarVersion.split(".")
     .map { part -> part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0 }
     .plus(listOf(0, 0, 0))
     .let { it[0] * 10000 + it[1] * 100 + it[2] }
+    .coerceAtLeast(1)
 
 // Signing details come from environment variables, which the GitHub workflow
 // fills from repository secrets. Without them the release APK is left unsigned.

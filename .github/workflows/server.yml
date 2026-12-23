@@ -4,7 +4,8 @@ name: Build server images
 # GitHub's container registry, only when run by hand: Actions, "Build server
 # images", "Run workflow", then pick a tag under "Use workflow from". The
 # release must already exist for that tag (make it on the Releases page
-# first). Pushes to main and pull requests only run the checks. Pushing a tag
+# first). The relay's version comes from the tag, so nothing in the code needs
+# a bump. Pushes to main and pull requests only run the checks. Pushing a tag
 # does nothing.
 on:
   push:
@@ -50,17 +51,10 @@ jobs:
           CONTACT_EMAIL=ci@example.net docker compose -f compose.yml config --quiet
           rm keys.txt
 
-      # On a tag, the versions have to match before anything is built.
-      - name: Check the tag matches the version
+      # Trying it here stops a badly named tag before anything is built.
+      - name: Check the tag is a version
         if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag'
-        run: |
-          app="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' isobar/__init__.py)"
-          relay="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' Server/relay/isobar_relay/__init__.py)"
-          tag="${GITHUB_REF_NAME#[vV]}"
-          if [ "$tag" != "$app" ] || [ "$tag" != "$relay" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match the app version ($app) and the relay version ($relay). Bump both, or pick the right tag."
-            exit 1
-          fi
+        run: bash packaging/stamp_version.sh "$GITHUB_REF_NAME"
 
   images:
     name: Build ${{ matrix.image }} (${{ matrix.arch }})
@@ -106,6 +100,10 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
+      # Only in this job's checkout. Nothing is committed.
+      - name: Put the tag's version in the relay
+        run: bash packaging/stamp_version.sh "$GITHUB_REF_NAME"
+
       - name: Log in to the GitHub container registry
         run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
@@ -127,6 +125,8 @@ jobs:
         if: matrix.image == 'isobar-relay'
         run: |
           docker run --rm "$IMAGE:$GITHUB_REF_NAME-${{ matrix.arch }}" python -c "import isobar_relay.app, isobar_relay.nwws, pyiem.nws.products, nwws_receiver, geopandas, pygrib; print('relay imports fine')"
+          got="$(docker run --rm "$IMAGE:$GITHUB_REF_NAME-${{ matrix.arch }}" python -c "import isobar_relay; print(isobar_relay.__version__)")"
+          [ "$got" = "${GITHUB_REF_NAME#[vV]}" ] || { echo "::error::The relay says version '$got', not ${GITHUB_REF_NAME#[vV]}."; exit 1; }
 
       # The geocoder's start check runs inside its Dockerfile, on the system
       # it ships on, so a crash stops the build before anything is pushed.
