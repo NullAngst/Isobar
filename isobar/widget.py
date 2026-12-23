@@ -213,9 +213,16 @@ def build(prefs, place, forecast, alerts, alerts_ok=True, now_wall=None):
     is_day = cur.get("is_day", 1)
     code = cur.get("weather_code")
 
+    # "Now" is the clock, in the place's zone, not the forecast's own time: a
+    # forecast kept from an earlier refresh can be hours old, or start on yesterday.
+    now = now_wall or (datetime.now(timezone.utc) + timedelta(seconds=offset)).replace(tzinfo=None)
+    days = daily.get("time") or []
+    today = now.strftime("%Y-%m-%d")
+    row = days.index(today) if today in days else 0
+
     def first(key):
         values = daily.get(key) or []
-        return values[0] if values else None
+        return values[row] if row < len(values) else None
 
     rain = first("precipitation_probability_max")
     out.update({
@@ -229,10 +236,7 @@ def build(prefs, place, forecast, alerts, alerts_ok=True, now_wall=None):
     updated = _wall(cur.get("time"))
     out["updated"] = _clock(updated, clock) if updated else ""
 
-    # The next few hours, starting with the hour after now. "Now" is the
-    # clock, in the place's zone, not the forecast's own time: a forecast kept
-    # from an earlier refresh would otherwise start the row in the past.
-    now = now_wall or (datetime.now(timezone.utc) + timedelta(seconds=offset)).replace(tzinfo=None)
+    # The next few hours, starting with the hour after now.
     hours = []
     times = hourly.get("time") or []
     for i, t in enumerate(times):

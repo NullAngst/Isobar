@@ -10,6 +10,8 @@ import {
 
 const NS = 'http://www.w3.org/2000/svg';
 let gradSeq = 0;
+// How long a finger rests on the chart before dragging reads hours instead of scrolling.
+const HOLD_MS = 250;
 
 function s(tag, attrs = {}, text) {
   const node = document.createElementNS(NS, tag);
@@ -104,7 +106,11 @@ export function hourlyChart(f, startIdx, hours, { compact = false, fit = 0 } = {
   idx.forEach((i, k) => {
     if (k > 0 && h.time[i].endsWith('T00:00')) {
       svg.append(s('line', { class: 'hc-day', x1: x(k), x2: x(k), y1: rows.tempTop - 22, y2: rows.hour - 6 }));
-      svg.append(s('text', { class: 'hc-dayname', x: x(k) + 4, y: rows.tempTop - 12 }, dayShort(wall(h.time[i]))));
+      // Near the right edge the name goes on the other side of the line, or it gets cut off.
+      const flip = x(k) + 30 > width;
+      svg.append(s('text', {
+        class: 'hc-dayname', x: x(k) + (flip ? -4 : 4), y: rows.tempTop - 12, 'text-anchor': flip ? 'end' : 'start',
+      }, dayShort(wall(h.time[i]))));
     }
   });
 
@@ -216,15 +222,38 @@ export function hourlyChart(f, startIdx, hours, { compact = false, fit = 0 } = {
     // The tip lives inside the scrolling wrapper, so content coordinates work.
     const left = x(k);
     const flip = left + 180 > wrap.scrollLeft + wrap.clientWidth;
-    tip.style.left = `${flip ? left - 168 : left + 14}px`;
+    // On a narrow phone neither side has room in the middle of the chart, so it stops at the edge.
+    tip.style.left = `${Math.max(wrap.scrollLeft + 2, flip ? left - 168 : left + 14)}px`;
   };
-  hit.addEventListener('pointermove', move);
-  hit.addEventListener('pointerdown', move);
-  hit.addEventListener('pointerleave', () => {
+
+  // On a touch screen the readout stays up until the finger lifts. Three things
+  // used to take the touch away and close it: long-press text selection (off
+  // in the CSS for .hchart), the long-press menu, and scrolling. So once a
+  // finger has rested for HOLD_MS, moving it reads other hours instead of
+  // scrolling. A quick swipe that starts on the chart still scrolls.
+  let holdTimer = null;
+  let holding = false;
+  let touching = false;
+  const release = () => {
+    clearTimeout(holdTimer);
+    holding = false;
+    touching = false;
     tip.hidden = true;
     guide.setAttribute('visibility', 'hidden');
     dot.setAttribute('visibility', 'hidden');
+  };
+  hit.addEventListener('pointermove', move);
+  hit.addEventListener('pointerdown', (evt) => {
+    move(evt);
+    touching = evt.pointerType === 'touch';
+    clearTimeout(holdTimer);
+    if (touching) holdTimer = setTimeout(() => { holding = true; }, HOLD_MS);
   });
+  hit.addEventListener('pointerleave', release);
+  hit.addEventListener('pointercancel', release);
+  // Not passive: a passive listener can't stop the scroll.
+  hit.addEventListener('touchmove', (evt) => { if (holding && evt.cancelable) evt.preventDefault(); }, { passive: false });
+  hit.addEventListener('contextmenu', (evt) => { if (touching) evt.preventDefault(); });
 
   wrap.append(svg, tip);
   if (!compact) {

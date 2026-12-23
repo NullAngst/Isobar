@@ -221,8 +221,8 @@ class Handler(BaseHTTPRequestHandler):
         except FetchError as exc:
             log.info("upstream error: %s", exc)
             self._error(502, str(exc))
-        except BrokenPipeError:
-            pass
+        except ConnectionError:
+            pass  # the page went away, or dropped a tile it no longer needs
         except Exception:  # noqa: BLE001
             log.exception("handler crashed")
             self._error(500, "internal error, see the log")

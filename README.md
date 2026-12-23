@@ -15,7 +15,7 @@ Type in a city, ZIP code or `lat, lon` (or tap "Use my location" on Android) and
 ## What's in it
 
 - **Now**: active alerts, current conditions, how it compares with this time yesterday, when rain or snow starts or stops in the next 3 hours, NWS forecast text, today's SPC risk, the next 12 hours as a chart, then wind, humidity, pressure trend, visibility, UV and air quality.
-- **Warning strip**: while a warning covers your place, a strip under the top bar shows it on every view, radar included, with a countdown once it's within 3 hours of expiring.
+- **Warning strip**: while a warning covers your place, a strip under the top bar shows it on every view but Now, radar included, with a countdown once it's within 3 hours of expiring. Now shows it as a banner instead, with the end time and impact tags.
 - **Forecast**: the hourly chart (24 hours, 48 hours or 7 days), the 10-day list you can expand for detail, and an hour-by-hour table.
 - **Radar**: reflectivity (national mosaic or a single radar), velocity, rotation (storm-relative velocity), echo tops, radar-estimated rainfall (1, 24, 48, 72 hours), future radar (HRRR, with the real valid time on every frame), a GOES East satellite loop (infrared, GeoColor, water vapor), and model wind and temperature maps. Loops, play and step with space and the arrow keys.
 - **Pointer readout**: on the desktop, the reflectivity under the mouse in dBZ, and how far and which way that spot is from your place.
@@ -118,7 +118,8 @@ What's different on Android:
 - Alert notifications come from a background check about every 15 minutes, which is the shortest interval Android allows apps without a permanent notification. That's slower than the desktop's 2 minutes, so keep WEA alerts turned on in your phone's settings too. Tapping a notification opens Alerts.
 - Notifications use three channels you can tune in Android's settings: "Tornado warnings and emergencies" (loud, vibrates), "Warnings" and "Watches and other alerts". On first launch Android 13 and later ask whether Isobar may post notifications.
 - **Home screen widgets**: long-press an empty spot on your home screen, tap Widgets, and find Isobar. The small one (2x2, shrinks to 2x1) shows the temperature, conditions, place and the most serious active warning or watch. The wide one (4x2) adds high and low, feels like, rain chance, when it last updated, and the next five hours, which hide if you resize it too short. Tap a widget to open Isobar, or its alert line to open Alerts. In Settings, under Widgets, you pick the widget's place (any starred place, or the same as the app), its theme, a solid, see-through or no background, and which lines show. Widgets update with the alert check about every 15 minutes, and right away whenever Isobar is open.
-- "Use my location" is at the top of the search list, and "Follow my location" in Settings moves your place to wherever the phone is each time you open the app. Both use coarse location (about a kilometer) and only while the app is open. Isobar never asks for background location.
+- "Use my location" is at the top of the search list. It keeps your place on wherever the phone is, checking each time you open the app, until you pick another place. "Follow my location" in Settings is the same switch. It uses coarse location (about a kilometer) and only while the app is open.
+- Hold a finger on the hourly timeline to read an hour, and slide to read others. Let go to close it. Isobar never asks for background location.
 - The back button closes whatever is open (Settings, search, a map panel), then goes back to Now, then leaves the app.
 - With gesture navigation on a phone with rounded screen corners, the bottom bar pulls in at the ends so the corners don't cut off Now and Settings.
 - Permissions: internet access, notifications, and coarse location when you use it. The app targets Android 17, so Android doesn't hand it the "Nearby devices" (local network) permission it gives older apps automatically. Isobar talks to its own built-in server on the phone and to the weather services online, and neither counts as your local network.
@@ -243,7 +244,7 @@ The workflow in `.github/workflows/build.yml` builds Linux (as a folder and an A
 The Android build needs a signing key in the repo's secrets first. That's a one-time setup, covered in "Signing the Android app". Until it's done, the Android job fails with a message pointing there, and the desktop builds still go through.
 
 1. Bump the version in `isobar/__init__.py`. The macOS bundle and the Android build both read it from there, and the release job refuses a tag that doesn't match it.
-2. Add an entry to `changes.md`.
+2. Add an entry to `CHANGELOG.md`.
 3. Commit and push, or upload the changed files through the web UI.
 4. Go to Releases, then "Draft a new release".
 5. Under "Choose a tag", type a new tag like `v1.7.0` and pick "Create new tag on publish". Give the release a title and notes.
@@ -253,7 +254,7 @@ The Android build needs a signing key in the repo's secrets first. That's a one-
 9. Wait. The checks run first, then all four builds in parallel, roughly 10 to 15 minutes in all. If the checks fail, nothing builds.
 10. Refresh the release page. The `.AppImage` and its `.zsync` update file, the `.tar.gz`, two `.zip` files, the `.apk` and its `.apk.sigstore.json` attestation are attached.
 
-11. Server images, if anything under `Server/` changed: bump `__version__` in `Server/relay/isobar_relay/__init__.py` to the same version, add an entry to `Server/changes.md`, then in Actions click "Build server images", "Run workflow", and pick the same tag. It builds the relay, geocoding and radar images for x86 and ARM, each on its own kind of runner, then joins the two under `latest` and the tag in the GitHub container registry. The per-CPU tags it pushes along the way (`v1.8.0-amd64`, `v1.8.0-arm64`) are only the pieces the join uses. The geocoder compiles from source, so expect that job to take the longest.
+11. Server images, if anything under `Server/` changed: bump `__version__` in `Server/relay/isobar_relay/__init__.py` to the same version, add an entry to `Server/CHANGELOG.md`, then in Actions click "Build server images", "Run workflow", and pick the same tag. It builds the relay, geocoding and radar images for x86 and ARM, each on its own kind of runner, then joins the two under `latest` and the tag in the GitHub container registry. The per-CPU tags it pushes along the way (`v1.8.0-amd64`, `v1.8.0-arm64`) are only the pieces the join uses. The geocoder compiles from source, so expect that job to take the longest.
 11.5. The first time only: GitHub makes new container packages private. Go to your profile, Packages, open each of `isobar-relay`, `isobar-geocoding` and `isobar-radar`, then Package settings, Change visibility, Public. Otherwise nobody else can pull them.
 
 If the release job fails right away, read its message. It says whether you ran it on a branch instead of a tag, whether no release exists for that tag yet, or whether the tag doesn't match the version in `isobar/__init__.py`. Running it again on the same tag replaces the files that are already attached, so a rerun after a failed build is safe.

@@ -41,6 +41,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import requests
+import urllib3
 
 from . import __version__, settings
 from .net import FetchError, _single_flight
@@ -204,7 +205,9 @@ def _get(server, path, params=None, keyed=True, timeout=None, raw=False):
     with resp:
         try:
             body = resp.raw.read(MAX_BODY + 1, decode_content=True)
-        except (requests.RequestException, OSError) as exc:
+        except (requests.RequestException, urllib3.exceptions.HTTPError, OSError) as exc:
+            # Reading the raw body skips requests' own wrapping, so a server that
+            # stalls or drops the line partway through raises urllib3's errors.
             raise _Silent(exc.__class__.__name__) from exc
         if len(body) > MAX_BODY:
             raise FetchError(f"{url}: answer too large")

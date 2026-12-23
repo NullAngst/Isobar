@@ -89,6 +89,12 @@ class Watcher(unittest.TestCase):
         w.fetch_ok()
         self.assertIsNone(w.fetch_failed(now=10_000))
 
+    def test_outage_notice_waits_for_quiet_hours_to_end(self):
+        w = AlertWatcher()
+        self.assertIsNone(w.fetch_failed(now=0, quiet=True))
+        self.assertIsNone(w.fetch_failed(now=OUTAGE_AFTER + 1, quiet=True))
+        self.assertIsNotNone(w.fetch_failed(now=OUTAGE_AFTER + 200, quiet=False))
+
 
 class Helpers(unittest.TestCase):
     def test_titles(self):
