@@ -70,7 +70,8 @@ Things that have changed before, or are likely to:
 
 1. Install the latest APK on a phone with the newest Android you have.
 2. Confirm the notification permission prompt appears on a fresh install, and that a test alert (pick a place with an active advisory and set Notify me to "All alerts") arrives within about 15 minutes.
-3. Confirm "Use my location" works and asks only for approximate location.
+3. Confirm "Use my location" works, asks only for approximate location, and says "Following" in the search list afterwards.
+3.5. Press and hold the timeline on Now. The popup has to stay until you let go, with no text getting selected. WebView updates on its own schedule, so this can change without an Isobar release.
 4. Add both widgets to a home screen. Check they fill in within a minute, follow a theme change in Settings, Widgets, and that the wide one hides its hours row when resized to 4x1. Launchers differ in cell sizes; the size cutoffs are `HOURS_MIN_HEIGHT_DP` and `SMALL_COMPACT_HEIGHT_DP` in `Widgets.kt`.
 5. When Google raises the minimum target SDK for new installs, raise `compileSdk` and `targetSdk` in `android/app/build.gradle.kts`.
 

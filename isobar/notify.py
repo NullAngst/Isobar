@@ -186,13 +186,14 @@ class AlertWatcher:
         self.seen = {k: v for k, v in self.seen.items() if v[1] >= cutoff}
         return out
 
-    def fetch_failed(self, now=None):
+    def fetch_failed(self, now=None, quiet=False):
         """Call when alerts couldn't be fetched. Returns a notice once the
-        outage has lasted OUTAGE_AFTER seconds, and only once per outage."""
+        outage has lasted OUTAGE_AFTER seconds, and only once per outage. In
+        quiet hours it waits: the notice comes after them if the outage is still on."""
         now = time.time() if now is None else now
         if self.failing_since is None:
             self.failing_since = now
-        if not self.outage_told and now - self.failing_since >= OUTAGE_AFTER:
+        if not quiet and not self.outage_told and now - self.failing_since >= OUTAGE_AFTER:
             self.outage_told = True
             return {
                 "title": "Isobar can't reach the NWS",
@@ -254,7 +255,7 @@ def collect(watcher, prefs, now=None, hour=None):
         name = place.get("name", "") if many else ""
         notices += watcher.check(alerts, mcds, mode, name or place.get("name", ""), now=now, quiet=quiet)
     if failed:
-        outage = watcher.fetch_failed(now)
+        outage = watcher.fetch_failed(now, quiet=quiet)
         if outage:
             notices.append(outage)
     else:

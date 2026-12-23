@@ -215,7 +215,36 @@ def forecast_got(lat, lon):
 
 
 def open_meteo(lat, lon):
-    return split_yesterday(forecast_got(lat, lon).value)
+    return fit_daily(split_yesterday(forecast_got(lat, lon).value))
+
+
+def fit_daily(data):
+    """Widen each day's high and low to hold the hours shown for that day. An
+    Isobar Server takes hours from HRRR and highs from NBM, and the two can
+    disagree by several degrees, which put "High 33" right next to 36 now and
+    37 at 3 PM. Returns a new dict; the cached original is left alone."""
+    if not isinstance(data, dict) or not isinstance(data.get("daily"), dict) or not isinstance(data.get("hourly"), dict):
+        return data
+    daily, hourly, current = dict(data["daily"]), data["hourly"], data.get("current") or {}
+    rows = {day: i for i, day in enumerate(daily.get("time") or [])}
+    for name in ("temperature_2m", "apparent_temperature"):
+        highs, lows = list(daily.get(f"{name}_max") or []), list(daily.get(f"{name}_min") or [])
+        seen = list(zip(hourly.get("time") or [], hourly.get(name) or []))
+        seen.append((current.get("time"), current.get(name)))
+        for when, value in seen:
+            i = rows.get(str(when)[:10])
+            if i is None or value is None:
+                continue
+            # A day with no high at all stays empty: a few hours can't stand in for it.
+            if i < len(highs) and highs[i] is not None:
+                highs[i] = max(highs[i], value)
+            if i < len(lows) and lows[i] is not None:
+                lows[i] = min(lows[i], value)
+        if highs:
+            daily[f"{name}_max"] = highs
+        if lows:
+            daily[f"{name}_min"] = lows
+    return {**data, "daily": daily}
 
 
 def forecast_age(lat, lon):

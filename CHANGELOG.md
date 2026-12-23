@@ -2,6 +2,32 @@
 
 Format: [Better Changelogs](https://github.com/NullAngst/Better_Changelogs)
 
+## 2026.12.23 - Timeline hold, Use my location, one warning bar on Now
+
+* Fixed the hourly timeline closing its popup while you hold it. Android's long-press text selection grabbed a word in the popup and took the touch away. The popup now stays until you let go, and once you've held for a quarter second you can slide to read other hours. A quick swipe still scrolls.
+* Changed "Use my location" to stick. It used to jump to where you were once and never look again unless you also found "Follow my location" in Settings. It now turns that setting on, so your place is checked each time Isobar opens, and the search list says "Following". Picking any other place turns it off. If you picked "Use my location" before this update, pick it once more.
+* Added a message when Isobar can't check your location, naming the reason and the place still on screen. Before, it failed silently.
+* Fixed the location permission question coming straight back after every "Don't allow" while following was on. It asks once.
+* Fixed Now showing the same warning twice, as a strip and as a banner. Now keeps the banner, since that has the end time and impact tags. Every other view keeps the strip.
+* Fixed a high below the current temperature, like "High 33" next to 36 now and 37 at 3 PM. An Isobar Server takes hours from HRRR and highs from NBM. The high and low now always cover the hours shown, on Now, the 10-day list and the widgets.
+* Fixed "Forecast unavailable" when an Isobar Server started an answer and then stalled or dropped the line. Isobar moves on to the next server, or goes direct.
+* Fixed a weather service answering with an error page or a garbled body hiding the last good copy.
+* Fixed the high, low and rain chance showing yesterday's values after midnight when a forecast is kept through an outage, in the app and the widgets.
+* Fixed Enter in the search box picking from the old list when you type fast. "duluth" and Enter could pick "Use my location". It now waits for the matches to what you typed.
+* Fixed the search list popping open after you'd left the box.
+* Fixed the last place's warning strip and badge staying up while a new place loads.
+* Fixed an outlook day that fails to load leaving another day's risk areas on the map under its tab.
+* Fixed Settings, Servers: typing an address and tapping the key field threw away what you typed next, and Test needed two clicks after an edit.
+* Fixed the Android back button leaving Radar instead of closing the layers panel, and doing nothing visible when a panel was left open on another view.
+* Fixed Space and the arrow keys driving the radar while Settings or the shortcut list is open over it. Space on a button you reached with Tab now presses it.
+* Fixed the radar loop starting up unseen when you left Radar while its frames were loading.
+* Fixed the notice that the NWS can't be reached coming through in quiet hours. It waits until they end.
+* Fixed the day name cut off at the right edge of the timeline, and the popup running off the left edge on narrow phones.
+* Fixed a bar of unloaded map at the bottom of Radar and Outlooks after a warning ends.
+* Changed the changelogs to CHANGELOG.md in the Better Changelogs format, with every old entry kept.
+
+Why: The popup closed before it could be read, a phone stayed on the old town after "Use my location", and Now showed a winter storm warning twice. A review of the app for those turned up the rest.
+
 ## 2026.12.17 - v2.0.0 - Security, speed and reliability
 
 * An Isobar Server address can only be plain `http://` when it's on your own network: private, loopback, link-local or Tailscale (100.64.0.0/10) addresses, a name with no dots, or a name ending in .local, .lan, .home.arpa, .internal or .ts.net. A saved `http://` address on the public internet is dropped when Settings loads, and the Test button says why. Change it to `https://`.

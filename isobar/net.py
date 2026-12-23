@@ -336,6 +336,12 @@ def _fetch(url, params, headers, entry, limit, allow_redirects=True, fresh=False
         except _TRANSIENT as exc:
             last = exc
             log.info("%s: %s on attempt %s", scope, exc.__class__.__name__, attempt)
+        except requests.RequestException as exc:
+            # A body that won't decompress, a redirect loop: trying again won't
+            # help, but an older copy still can, and only a FetchError gets there.
+            last = exc
+            log.info("%s: %s", scope, exc.__class__.__name__)
+            break
     _record_failure(scope)
     raise FetchError(f"{url}: {last.__class__.__name__}") from last
 
@@ -385,6 +391,12 @@ def _cached_fetch(cache, key, url, params, headers, ttl, limit, decode, missing_
             if before is not None and not _blocked_for(_scope(url)):
                 before()
             status, body, resp = _fetch(url, params, headers, entry, limit, allow_redirects, fresh)
+            if status == 200:
+                # In here, so a service answering 200 with an error page counts
+                # as a failure and the last good copy stands in.
+                if check is not None:
+                    check(resp)
+                value = decode(body, resp)
         except FetchError as exc:
             if missing_ok and exc.status in (404, 410):
                 miss = Entry(None, time.time() + min(ttl, 3600))
@@ -401,9 +413,6 @@ def _cached_fetch(cache, key, url, params, headers, ttl, limit, decode, missing_
             if ttl >= DISK_MIN_TTL:
                 _disk_put(key, entry)
             return entry.value
-        if check is not None:
-            check(resp)
-        value = decode(body, resp)
         new = Entry(value, time.time() + ttl, resp.headers.get("ETag"), resp.headers.get("Last-Modified"),
                     len(body))
         cache.put(key, new)

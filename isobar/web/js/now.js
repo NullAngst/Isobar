@@ -103,7 +103,8 @@ export function renderNow(root) {
   const c = f.current;
   const h = f.hourly;
   const k = currentHourIndex(f);
-  const todayIdx = 0;
+  // By date, not the first row: a forecast kept through an outage can start on yesterday.
+  const todayIdx = Math.max(0, f.daily.time.indexOf(wallNow().toISOString().slice(0, 10)));
 
   const banner = alertBanner(data.alerts, data.mcds);
   const health = alertHealthNote(data);

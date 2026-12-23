@@ -33,6 +33,7 @@ let hatch = null;
 let marker = null;
 let day = 1;
 let kind = 'cat';
+let drawn = null;           // "day:kind" of the outlook on the map
 const cache = new Map();
 
 const kindsFor = (d) => (d <= 2 ? ['cat', 'torn', 'wind', 'hail'] : d === 3 ? ['cat', 'prob'] : ['prob']);
@@ -102,21 +103,38 @@ async function fetchOutlook(d, k) {
   return data;
 }
 
+function clearOutlook() {
+  if (layer) map.removeLayer(layer);
+  if (hatch) map.removeLayer(hatch);
+  layer = null;
+  hatch = null;
+  drawn = null;
+}
+
 async function draw() {
   const d = day;
   const k = kind;
-  ui.status.textContent = 'Loading outlook';
+  const key = `${d}:${k}`;
+  if (drawn !== key) ui.status.textContent = 'Loading outlook';
   let o;
   try {
     o = await fetchOutlook(d, k);
   } catch (err) {
-    ui.status.textContent = '';
+    if (d !== day || k !== kind) return;
+    // A failed refresh keeps the outlook on screen. A failed switch clears it,
+    // or the last day's areas would sit under this day's tab.
+    if (drawn !== key) {
+      clearOutlook();
+      ui.legend.hidden = true;
+      ui.status.textContent = 'This outlook did not load';
+      renderSummary();
+    }
     toast(`Outlook not available: ${err.message}`);
     return;
   }
   if (d !== day || k !== kind) return;
-  if (layer) map.removeLayer(layer);
-  if (hatch) map.removeLayer(hatch);
+  clearOutlook();
+  drawn = key;
 
   layer = L.geoJSON({ type: 'FeatureCollection', features: o.features }, {
     pane: 'outlook',

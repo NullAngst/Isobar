@@ -50,6 +50,15 @@ class Build(unittest.TestCase):
         self.assertEqual(out["colors"]["fixed"]["bg"], "#1C232B")
         json.dumps(out)  # must survive the trip to Kotlin
 
+    def test_high_and_low_are_todays_after_midnight(self):
+        # A forecast kept since yesterday evening still has yesterday on the first row.
+        kept = forecast()
+        kept["daily"] = {"time": ["2026-11-14", "2026-11-15"], "temperature_2m_max": [30.0, 13.0],
+                         "temperature_2m_min": [20.0, -1.7], "precipitation_probability_max": [90, 40]}
+        out = build(PREFS, PLACE, kept, [])
+        self.assertEqual(out["hilo"], "H 55°  L 29°")
+        self.assertEqual(out["rain"], "40% rain")
+
     def test_metric_and_24_hour(self):
         out = build({**PREFS, "units": "metric", "clock": "24"}, PLACE, forecast(), [])
         self.assertEqual(out["temp"], "0°")

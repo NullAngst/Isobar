@@ -17,7 +17,8 @@ class FakeRelay:
     """A tiny stand-in for an Isobar Server. mode: ok, stale, silent (no
     answer to keyed requests, ping still answers), slow (right key, but data
     takes longer than the app waits, like a cold forecast; status still answers
-    at once), down (nothing answers), 429."""
+    at once), stall (starts an answer, then goes quiet), cut (starts an answer,
+    then drops the line), down (nothing answers), 429."""
 
     def __init__(self, name, key="right-key-right-key"):
         self.name = name
@@ -53,6 +54,16 @@ class FakeRelay:
                     return self.reply({"name": relay.name, "capabilities": {"radar": False}, "datasets": {}})
                 if relay.mode == "slow":
                     time.sleep(2)
+                if relay.mode in ("stall", "cut"):
+                    self.send_response(200)
+                    self.send_header("Content-Length", "5000")
+                    self.end_headers()
+                    self.wfile.write(b'{"from":')
+                    self.wfile.flush()
+                    if relay.mode == "stall":
+                        time.sleep(2)
+                    self.close_connection = True
+                    return
                 self.reply({"from": relay.name}, stale=relay.mode == "stale")
 
             def reply(self, data, stale=False):
@@ -129,6 +140,16 @@ class Walk(unittest.TestCase):
         state = servers._state(self.a.entry())
         self.assertGreater(state.cooldown_until, time.time(), "three failures in a row: cooldown")
         self.assertEqual(servers.states()[0]["state"], "cooldown")
+
+    def test_an_answer_that_stops_partway_moves_on(self):
+        for mode in ("stall", "cut"):
+            with self.subTest(mode):
+                servers._states.clear()
+                self.a.mode = mode
+                self.use(self.a.entry(), self.b.entry())
+                self.assertEqual(self.fetch().via, "Home")
+                self.use(self.a.entry())
+                self.assertEqual(self.fetch().via, "direct")
 
     def test_stale_first_fresh_second(self):
         self.a.mode = "stale"

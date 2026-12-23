@@ -45,6 +45,9 @@ let frames = [];
 let layers = [];
 let index = 0;
 let playing = false;
+// A rebuild stops the loop and picks it up again when the new frames are in.
+// Anything that stops the loop for good in the meantime clears this.
+let resumeLoop = false;
 // True while the newest frame is on screen by the user's choice (the default).
 // Then every refresh jumps to the newest scan. Stepping back, dragging the
 // slider off the end, or pausing on an older frame turns it off; returning to
@@ -752,14 +755,16 @@ async function rebuild({ keepIndex = false, force = false } = {}) {
   // A fresh build (new product, radar or place) always starts on the newest frame.
   if (!keepIndex) followLatest = true;
   const token = ++buildToken;
-  const wasPlaying = playing;
+  const resume = resumeLoop || playing;
   stop();
+  resumeLoop = resume;
   const p = product();
   renderProductPanel();
   renderLegend();
   renderSitesLayer();
 
   if (p.field) {
+    resumeLoop = false;
     clearFrames();
     renderTimeline();
     renderSource();
@@ -815,7 +820,8 @@ async function rebuild({ keepIndex = false, force = false } = {}) {
   renderTimeline();
   lastBuild = Date.now();
   built = true;
-  if (wasPlaying && frames.length > 1) play();
+  if (resumeLoop && frames.length > 1) play();
+  resumeLoop = false;
 }
 
 function show(i) {
@@ -856,6 +862,7 @@ function show(i) {
 
 function play() {
   if (frames.length < 2) return;
+  clearTimeout(playTimer); // never two loops at once
   playing = true;
   ui.play.innerHTML = uiIcon('pause', 18);
   ui.play.setAttribute('aria-label', 'Pause');
@@ -884,6 +891,7 @@ function play() {
 
 function stop() {
   playing = false;
+  resumeLoop = false;
   clearTimeout(playTimer);
   if (ui.play) {
     ui.play.innerHTML = uiIcon('play', 18);
@@ -1831,8 +1839,17 @@ export function initRadar(container) {
     if ('radar_layers' in patch) renderChips();
   });
 
+  // The last button pressed with a mouse or finger. It keeps the focus, but
+  // Space right after still means play or pause, not press it again.
+  let clicked = null;
+  document.addEventListener('pointerdown', (e) => { clicked = e.target.closest('button'); }, true);
+
   document.addEventListener('keydown', (e) => {
     if (state.view !== 'radar' || e.target.closest('input, select, textarea')) return;
+    // With Settings or the shortcut list open over the map, the keys belong to them.
+    if (e.target.closest('#settings, #keys')) return;
+    // A button reached with the Tab key gets its own Space.
+    if (e.key === ' ' && e.target.matches('button') && e.target !== clicked) return;
     if (e.key === ' ') { e.preventDefault(); if (playing) userStop(); else play(); }
     if (e.key === 'ArrowLeft') step(-1);
     if (e.key === 'ArrowRight') step(1);
@@ -1840,7 +1857,7 @@ export function initRadar(container) {
 
   // A loop nobody can see only burns battery: stop it when the window or app
   // goes to the background. Play picks it up again.
-  document.addEventListener('visibilitychange', () => { if (document.hidden && playing) stop(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
 
   setInterval(() => {
     if (state.view !== 'radar' || document.hidden) return;

@@ -191,6 +191,30 @@ class Yesterday(unittest.TestCase):
         self.assertEqual(len(data["hourly"]["time"]), 4)  # the cached original is untouched
 
 
+class FitDaily(unittest.TestCase):
+    def data(self):
+        return {
+            "current": {"time": "2026-12-21T13:30", "temperature_2m": 2.5, "apparent_temperature": -2},
+            "hourly": {"time": ["2026-12-21T06:00", "2026-12-21T15:00", "2026-12-22T00:00", "2026-12-23T00:00"],
+                       "temperature_2m": [-9.5, 2.8, 0.5, 4], "apparent_temperature": [-15, None, -5, 0]},
+            "daily": {"time": ["2026-12-21", "2026-12-22", "2026-12-23"], "temperature_2m_max": [0.5, 3, None],
+                      "temperature_2m_min": [-9, -2, None], "apparent_temperature_max": [-4, -1, 0]},
+        }
+
+    def test_a_day_covers_its_own_hours(self):
+        # The server's daily high said 33 F next to hours reaching 37 F.
+        data = self.data()
+        out = sources.fit_daily(data)
+        self.assertEqual(out["daily"]["temperature_2m_max"], [2.8, 3, None])
+        self.assertEqual(out["daily"]["temperature_2m_min"], [-9.5, -2, None])
+        self.assertEqual(out["daily"]["apparent_temperature_max"], [-2, -1, 0])
+        self.assertEqual(data, self.data())  # the cached original is untouched
+
+    def test_odd_answers_pass_through(self):
+        for data in (None, {}, {"daily": None, "hourly": {}}, {"daily": {}, "hourly": {}}):
+            sources.fit_daily(data)
+
+
 class Antimeridian(unittest.TestCase):
     def test_ranges(self):
         self.assertEqual(sources.lon_ranges(-100, -80), [(-100, -80)])

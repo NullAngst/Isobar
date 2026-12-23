@@ -45,6 +45,45 @@ class Stalling:
         return False
 
 
+class Garbled(Stalling):
+    """A response whose body won't decompress."""
+
+    def iter_content(self, size):
+        raise requests.exceptions.ContentDecodingError("bad gzip")
+        yield b""  # pragma: no cover  (makes this a generator)
+
+
+class LastGoodCopy(unittest.TestCase):
+    """An answer that arrives but can't be used is a failure like any other:
+    the last good copy stands in."""
+
+    URL = "https://example.com/data"
+
+    def setUp(self):
+        net._backoff.clear()
+        net._json_cache._data.clear()
+
+    def after(self, response):
+        with mock.patch.object(net._fresh_session, "get", return_value=FakeResponse(200, b'{"n": 1}')):
+            net.get_json(self.URL, ttl=60)
+        net._json_cache.get(("json", self.URL, ())).expires = time.time() - 1
+        with mock.patch.object(net._fresh_session, "get", return_value=response):
+            return net.get_json(self.URL, ttl=60)
+
+    def test_an_error_page_with_status_200(self):
+        self.assertEqual(self.after(FakeResponse(200, b"<html>Down for maintenance</html>")), {"n": 1})
+
+    def test_a_body_that_wont_decompress(self):
+        self.assertEqual(self.after(Garbled()), {"n": 1})
+
+    def test_with_no_copy_its_a_fetch_error(self):
+        for response in (Garbled(), FakeResponse(200, b"<html>")):
+            net._backoff.clear()
+            with mock.patch.object(net._fresh_session, "get", return_value=response):
+                with self.assertRaises(net.FetchError):
+                    net.get_json(self.URL, ttl=60)
+
+
 class Backoff(unittest.TestCase):
     def setUp(self):
         net._backoff.clear()

@@ -88,6 +88,7 @@ function go(view) {
   document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== `view-${view}`; });
   $('views').dataset.full = String(!!VIEWS.find((v) => v.id === view).full);
   if (previous === 'radar' && view !== 'radar') hideRadar();
+  renderStrip();
   render(view);
 }
 
@@ -147,8 +148,10 @@ function setLocation(loc) {
   state.data = null;
   state.spc = null;
   lastOffice = null;
+  loadedAt = 0;
   saveSettings({ location: state.loc });
   renderTop();
+  updateAlertUi(); // the last place's warnings don't belong to this one
   emit('location', state.loc);
   render();
   loadData();
@@ -217,8 +220,10 @@ async function refreshAlerts() {
     if (before !== key(data) && ['now', 'alerts'].includes(state.view)) refreshView();
   } catch (err) {
     console.warn('alerts', err);
+    if (seq !== loadSeq || data !== state.data) return;
     data.alerts_ok = false;
     updateAlertUi();
+    if (['now', 'alerts'].includes(state.view)) refreshView();
   }
 }
 
@@ -254,12 +259,16 @@ function updateBadge() {
   badge.classList.toggle('badge-critical', alerts.some((a) => a.tier === 'critical'));
 }
 
-// A strip under the top bar on every view, radar included, while a warning
-// covers the selected place.
+// Now shows the same warnings as banners, with more detail, so the strip would
+// say everything twice there. Without a forecast Now has no banners to show.
+const bannersShowing = () => state.view === 'now' && !!(state.data && state.data.forecast);
+
+// A strip under the top bar on every other view, radar included, while a
+// warning covers the selected place.
 function renderStrip() {
   const strip = $('strip');
   const warnings = ((state.data && state.data.alerts) || []).filter(isWarning);
-  if (!warnings.length) { strip.hidden = true; return; }
+  if (!warnings.length || bannersShowing()) { showStrip(false); return; }
   const top = warnings[0];
   const name = (top.flags || []).find((f) => f.endsWith('Emergency')) || top.event;
   const soon = countdown(top.expires);
@@ -274,7 +283,16 @@ function renderStrip() {
     warnings.length > 1 ? el('span', { class: 'strip-more' }, `+${warnings.length - 1} more`) : null,
     el('span', { class: 'strip-go', html: uiIcon('next', 16) }),
   ].filter(Boolean));
-  strip.hidden = false;
+  showStrip(true);
+}
+
+// The strip takes its height from the view under it. A map only measures
+// itself when the window changes size, so it's told when one is on screen.
+function showStrip(on) {
+  const strip = $('strip');
+  if (strip.hidden === !on) return;
+  strip.hidden = !on;
+  if (VIEWS.some((v) => v.id === state.view && v.full)) window.dispatchEvent(new Event('resize'));
 }
 
 let lastStatus = '';
@@ -370,6 +388,10 @@ function toggleSaved() {
 // ------------------------------------------------------------------ device location
 
 let locateWaiter = null;
+let locating = null;
+// A little past the 30 seconds Android itself takes before it gives up on a
+// fix, so its last known position still gets here.
+const LOCATE_TIMEOUT_MS = 45000;
 
 // Called by the Android app with a fix, or with an error message.
 function onLocation(lat, lon, error) {
@@ -380,11 +402,17 @@ function onLocation(lat, lon, error) {
   else waiter.resolve({ lat, lon });
 }
 
+// One request at a time: a second caller shares the first one's answer.
 function devicePosition() {
+  if (!locating) locating = askPosition().finally(() => { locating = null; });
+  return locating;
+}
+
+function askPosition() {
   return new Promise((resolve, reject) => {
     if (window.IsobarAndroid && window.IsobarAndroid.requestLocation) {
       locateWaiter = { resolve, reject };
-      setTimeout(() => { if (locateWaiter && locateWaiter.resolve === resolve) onLocation(NaN, NaN, 'Timed out'); }, 30000);
+      setTimeout(() => { if (locateWaiter && locateWaiter.resolve === resolve) onLocation(NaN, NaN, 'Timed out'); }, LOCATE_TIMEOUT_MS);
       try { window.IsobarAndroid.requestLocation(); } catch (err) { onLocation(NaN, NaN, err.message); }
       return;
     }
@@ -405,25 +433,57 @@ async function placeFromPosition({ lat, lon }) {
   return { name, lat, lon };
 }
 
+// Counts the places the user picked. A position that comes back after a newer
+// pick is dropped, so a slow fix can't pull them off the place they just chose.
+let picks = 0;
+let followError = '';
+
+// "Use my location" is a choice that sticks: it turns on "Follow my location",
+// so the place is checked again each time the app opens.
 async function useMyLocation() {
+  const pick = ++picks;
   toast('Finding your location');
   try {
-    setLocation(await placeFromPosition(await devicePosition()));
+    const place = await placeFromPosition(await devicePosition());
+    if (pick !== picks) return;
+    followError = '';
+    if (!state.settings.follow_location) saveSettings({ follow_location: true });
+    setLocation(place);
   } catch (err) {
-    toast(`Could not get your location: ${err.message}`);
+    if (pick === picks) toast(`Could not get your location: ${err.message}`);
   }
 }
 
-// "Follow my location": when the app comes to the front, move the place to
-// where the phone is if it has moved more than a few km.
+// Any other place, from search or the saved list. It stays until the next
+// pick, so following stops.
+function choosePlace(loc) {
+  picks++;
+  if (state.settings.follow_location) saveSettings({ follow_location: false });
+  setLocation(loc);
+}
+
+// While following: when the app comes to the front, move the place to where
+// the phone is if it has moved more than a few km.
 async function followLocation() {
   if (!state.settings.follow_location || !canLocate()) return;
+  // Asking for permission pauses the app, and closing the question resumes it,
+  // which lands back here. So a "no" is final until the user picks "Use my
+  // location" again, or the question would come straight back.
+  if (/denied/i.test(followError)) return;
+  const pick = picks;
   try {
     const pos = await devicePosition();
+    followError = '';
     if (state.loc && haversineKm(state.loc.lat, state.loc.lon, pos.lat, pos.lon) < 3) return;
-    setLocation(await placeFromPosition(pos));
+    const place = await placeFromPosition(pos);
+    if (pick === picks && state.settings.follow_location) setLocation(place);
   } catch (err) {
     console.warn('follow location', err);
+    // Said once per reason, since the old place on screen looks like a fresh answer.
+    if (err.message !== followError) {
+      toast(`Could not check your location: ${err.message}.${state.loc ? ` Still showing ${state.loc.name}.` : ''}`);
+    }
+    followError = err.message;
   }
 }
 
@@ -431,9 +491,12 @@ async function followLocation() {
 
 let results = [];
 let active = -1;
+let resultsFor = null;      // what was typed for the list on screen
+let enterFor = null;        // Enter was pressed on this before its results came back
 
-function showResults(list, heading) {
+function showResults(list, heading, q) {
   results = list;
+  resultsFor = q;
   active = list.length ? 0 : -1;
   const box = $('results');
   box.replaceChildren();
@@ -449,27 +512,36 @@ function showResults(list, heading) {
 }
 
 function savedList() {
-  const out = canLocate() ? [{ name: 'Use my location', locate: true }] : [];
+  const out = canLocate()
+    ? [{ name: 'Use my location', locate: true, detail: state.settings.follow_location ? 'Following' : '' }] : [];
   return out.concat(state.settings.saved.map((s) => ({ ...s, saved: true })));
 }
 
-const search = debounce(async (q) => {
-  if (!q.trim()) { showResults(savedList(), state.settings.saved.length ? 'Saved places' : ''); return; }
+// An answer that comes back after the text changed or the box was left is dropped.
+const searchMovedOn = (q) => $('search').value !== q || document.activeElement !== $('search');
+
+async function runSearch(q) {
+  if (searchMovedOn(q)) return;
+  if (!q.trim()) { showResults(savedList(), state.settings.saved.length ? 'Saved places' : '', q); return; }
   if (q.trim().length < 2) return;
   try {
     const res = await api('/api/geocode', { q });
-    if ($('search').value !== q) return;
-    showResults(res.results || [], res.results && res.results.length ? '' : 'No matches');
-    if (!res.results || !res.results.length) $('results').hidden = false;
+    if (searchMovedOn(q)) return;
+    const list = res.results || [];
+    showResults(list, list.length ? '' : 'No matches', q);
+    if (enterFor === q && list.length) pick(active);
   } catch (err) {
-    showResults([], `Search failed: ${err.message}`);
-    $('results').hidden = false;
+    if (searchMovedOn(q)) return;
+    showResults([], `Search failed: ${err.message}`, q);
   }
-}, 400);
+}
+
+const search = debounce(runSearch, 400);
 
 async function pick(i) {
   const r = results[i];
   if (!r) return;
+  enterFor = null;
   $('search').value = '';
   $('results').hidden = true;
   $('search').blur();
@@ -481,14 +553,17 @@ async function pick(i) {
       if (res && res.name) r.name = res.name;
     } catch { /* keep the coordinates as the name */ }
   }
-  setLocation(r);
+  choosePlace(r);
 }
 
 function bindSearch() {
   const input = $('search');
   input.addEventListener('input', () => search(input.value));
   input.addEventListener('focus', () => search(input.value));
-  input.addEventListener('blur', () => setTimeout(() => { $('results').hidden = true; }, 120));
+  input.addEventListener('blur', () => {
+    enterFor = null;
+    setTimeout(() => { if (document.activeElement !== input) $('results').hidden = true; }, 120);
+  });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -497,7 +572,10 @@ function bindSearch() {
       $('results').querySelectorAll('.result').forEach((b) => b.setAttribute('aria-selected', String(Number(b.dataset.i) === active)));
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (active >= 0) pick(active);
+      // The list can still be for earlier text (or be the saved places). Then
+      // Enter means the first match for what's typed now, once it's here.
+      if (resultsFor !== input.value) { enterFor = input.value; runSearch(input.value); }
+      else if (active >= 0) pick(active);
     } else if (e.key === 'Escape') {
       input.blur();
     }
@@ -696,7 +774,8 @@ function alertsSection() {
   ];
   if (android) {
     if (canLocate()) {
-      out.push(checkbox('follow_location', 'Follow my location: move to where the phone is each time Isobar opens', (on) => { if (on) followLocation(); }));
+      out.push(checkbox('follow_location', 'Follow my location: move to where the phone is each time Isobar opens', (on) => { followError = ''; if (on) followLocation(); }),
+        el('p', { class: 'muted small' }, 'Picking "Use my location" in the search box turns this on. Picking any other place turns it off.'));
     }
     if (window.IsobarAndroid && window.IsobarAndroid.openNotificationSettings) {
       out.push(el('button', { class: 'link small', onclick: () => window.IsobarAndroid.openNotificationSettings() }, 'Android notification settings'));
@@ -742,19 +821,39 @@ function serversSection() {
   const results = new Map();
 
   const list = () => state.settings.servers.map((x) => ({ ...x }));
+  // Adding, removing and moving servers redraws the cards. Edits inside one
+  // don't: a redraw would take the box being typed in, or the button being
+  // pressed, out from under the user.
   const save = (servers) => { saveSettings({ servers }); paint(); };
+  let chips = [];
 
   const refreshStates = async () => {
     try {
       states = (await api('/api/servers/state')).servers || [];
     } catch { states = []; }
-    paint();
+    chips.forEach((paintChip) => paintChip());
   };
 
   function card(srv, i, all) {
-    const st = states.find((x) => x.address === srv.address);
-    const [stateText, stateClass] = SERVER_STATES[(st && st.state) || (srv.enabled ? 'unknown' : 'off')] || SERVER_STATES.unknown;
-    const update = (patch) => { const next = list(); next[i] = { ...next[i], ...patch }; save(next); };
+    const chip = el('span');
+    const paintChip = () => {
+      const cur = state.settings.servers[i] || srv;
+      const st = states.find((x) => x.address === cur.address);
+      const [text, cls] = SERVER_STATES[cur.enabled ? (st && st.state !== 'off' && st.state) || 'unknown' : 'off'] || SERVER_STATES.unknown;
+      chip.className = `server-state ${cls}`;
+      chip.textContent = text;
+      chip.title = text === 'Cooldown'
+        ? `Three failures in a row; tried again within 5 minutes.${st && st.error ? ` Last: ${st.error}` : ''}`
+        : (st && st.error) || '';
+    };
+    chips.push(paintChip);
+    paintChip();
+    const update = (patch) => {
+      const next = list();
+      next[i] = { ...next[i], ...patch };
+      saveSettings({ servers: next });
+      paintChip();
+    };
     const move = (delta) => {
       const next = list();
       const j = i + delta;
@@ -763,16 +862,21 @@ function serversSection() {
       save(next);
     };
     const label = el('input', { type: 'text', class: 'text-input', value: srv.label, maxlength: '40', 'aria-label': 'Server label', placeholder: 'Label, like VPS or Home' });
-    label.addEventListener('change', () => update({ label: label.value.trim() }));
+    label.addEventListener('change', () => {
+      update({ label: label.value.trim() });
+      remove.setAttribute('aria-label', `Remove ${label.value.trim()}`);
+    });
     const address = el('input', { type: 'url', class: 'text-input', value: srv.address, spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Server address', placeholder: 'https://weather.example.net' });
     address.addEventListener('change', () => {
       const value = address.value.trim();
       if (!/^https?:\/\/[^\s/]+\/?$/.test(value)) { toast('The address is the server\'s web address, like https://weather.example.net'); return; }
       // Scheme, host and port only, lower case: the same form the settings file keeps.
-      update({ address: value.replace(/\/$/, '').toLowerCase() });
+      address.value = value.replace(/\/$/, '').toLowerCase();
+      result.textContent = ''; // it was about the old address
+      update({ address: address.value });
     });
     const key = el('input', { type: 'password', class: 'text-input', value: srv.key, spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Server key', placeholder: 'Key from whoever runs the server' });
-    key.addEventListener('change', () => update({ key: key.value.trim() }));
+    key.addEventListener('change', () => { result.textContent = ''; update({ key: key.value.trim() }); });
     const show = el('button', {
       class: 'link small', type: 'button',
       onclick: () => { key.type = key.type === 'password' ? 'text' : 'password'; show.textContent = key.type === 'password' ? 'Show' : 'Hide'; },
@@ -792,11 +896,11 @@ function serversSection() {
             const ages = datasetAges(res.datasets);
             text = `${res.message}${caps.length ? ` Runs ${caps.join(', ')}.` : ''}${ages ? ` Data: ${ages}.` : ''}`;
           }
-          results.set(srv.address, { text, ok: !!res.ok });
+          results.set(address.value.trim(), { text, ok: !!res.ok });
           result.textContent = text;
           result.classList.toggle('warn-text', !res.ok);
         } catch (err) {
-          results.set(srv.address, { text: `Test failed: ${err.message}`, ok: false });
+          results.set(address.value.trim(), { text: `Test failed: ${err.message}`, ok: false });
           result.textContent = `Test failed: ${err.message}`;
         } finally {
           test.disabled = false;
@@ -807,17 +911,15 @@ function serversSection() {
     const enabled = el('label', { class: 'switch' },
       el('input', { type: 'checkbox', checked: !!srv.enabled, onchange: (e) => update({ enabled: e.target.checked }) }),
       el('span', {}, 'Use'));
+    const remove = el('button', { class: 'icon-btn small', type: 'button', 'aria-label': `Remove ${srv.label}`, title: 'Remove', html: uiIcon('close', 14), onclick: () => save(list().filter((_, k) => k !== i)) });
     const node = el('div', { class: 'server-card', dataset: { index: String(i) } },
       el('div', { class: 'server-head' },
-        el('span', {
-          class: `server-state ${stateClass}`,
-          title: stateText === 'Cooldown' ? `Three failures in a row; tried again within 5 minutes.${st && st.error ? ` Last: ${st.error}` : ''}` : (st && st.error) || '',
-        }, stateText),
+        chip,
         enabled,
         el('span', { class: 'row' },
           el('button', { class: 'icon-btn small', type: 'button', 'aria-label': 'Move up', title: 'Move up', disabled: i === 0, html: uiIcon('up', 14), onclick: () => move(-1) }),
           el('button', { class: 'icon-btn small', type: 'button', 'aria-label': 'Move down', title: 'Move down', disabled: i === all.length - 1, html: uiIcon('down', 14), onclick: () => move(1) }),
-          el('button', { class: 'icon-btn small', type: 'button', 'aria-label': `Remove ${srv.label}`, title: 'Remove', html: uiIcon('close', 14), onclick: () => save(list().filter((_, k) => k !== i)) }))),
+          remove)),
       label, address,
       el('div', { class: 'row gap' }, key, show),
       el('div', { class: 'row gap' }, test),
@@ -848,6 +950,7 @@ function serversSection() {
 
   function paint() {
     const servers = state.settings.servers || [];
+    chips = [];
     box.replaceChildren(...servers.map((srv, i, all) => card(srv, i, all)));
     if (!servers.length) box.append(el('p', { class: 'muted small' }, 'No servers. Isobar talks to the weather services directly.'));
   }
@@ -930,7 +1033,7 @@ function renderSettings() {
         },
       });
       savedBox.append(el('div', { class: 'saved-item' },
-        el('button', { class: 'link', onclick: () => { closeSettings(); setLocation(p); } }, p.name),
+        el('button', { class: 'link', onclick: () => { closeSettings(); choosePlace(p); } }, p.name),
         el('span', { class: 'row' }, bell, el('button', {
           class: 'icon-btn small', 'aria-label': `Remove ${p.name}`, html: uiIcon('close', 16),
           onclick: () => { saveSettings({ saved: s.saved.filter((_, k) => k !== i) }); paintSaved(); renderTop(); },
@@ -996,7 +1099,7 @@ on('settings', (patch) => {
   if (Object.keys(patch).some((k) => k.startsWith('widget_') || WIDGET_KEYS.has(k))) widgetsChanged();
   if ('theme' in patch) applyTheme();
   if ('units' in patch || 'clock' in patch) renderTop();
-  if (('units' in patch || 'clock' in patch) && !$('strip').hidden) renderStrip();
+  if ('units' in patch || 'clock' in patch) renderStrip();
   if ('autostart' in patch && !$('settings').hidden) renderSettings();
 });
 
@@ -1043,8 +1146,15 @@ async function boot() {
       if (!$('keys').hidden) { closeKeys(); return true; }
       if (!$('settings').hidden) { closeSettings(); return true; }
       if (!$('results').hidden) { $('results').hidden = true; $('search').blur(); return true; }
-      const open = document.querySelector('.collapsible.open');
-      if (open) { open.classList.remove('open'); return true; }
+      // Only what's on screen: a panel left open on another view isn't in the way.
+      const layers = document.querySelector('.view:not([hidden]) .panel-layers:not([hidden])');
+      if (layers) { document.querySelector('.view:not([hidden]) .btn-layers').click(); return true; }
+      const open = document.querySelector('.view:not([hidden]) .collapsible.open');
+      if (open) {
+        open.classList.remove('open');
+        open.querySelector('.panel-head').setAttribute('aria-expanded', 'false');
+        return true;
+      }
       if (state.view !== 'now') { go('now'); return true; }
       return false;
     },
