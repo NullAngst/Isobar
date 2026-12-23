@@ -2,7 +2,7 @@
 
 Format: [Better Changelogs](https://github.com/NullAngst/Better_Changelogs)
 
-## 2026.12.23 - Timeline hold, Use my location, one warning bar on Now
+## 2026.12.23 - v2.1.0 - Timeline hold, Use my location, one warning bar on Now
 
 * Fixed the hourly timeline closing its popup while you hold it. Android's long-press text selection grabbed a word in the popup and took the touch away. The popup now stays until you let go, and once you've held for a quarter second you can slide to read other hours. A quick swipe still scrolls.
 * Changed "Use my location" to stick. It used to jump to where you were once and never look again unless you also found "Follow my location" in Settings. It now turns that setting on, so your place is checked each time Isobar opens, and the search list says "Following". Picking any other place turns it off. If you picked "Use my location" before this update, pick it once more.
@@ -25,6 +25,7 @@ Format: [Better Changelogs](https://github.com/NullAngst/Better_Changelogs)
 * Fixed the day name cut off at the right edge of the timeline, and the popup running off the left edge on narrow phones.
 * Fixed a bar of unloaded map at the bottom of Radar and Outlooks after a warning ends.
 * Changed the changelogs to CHANGELOG.md in the Better Changelogs format, with every old entry kept.
+* The version moves to 2.1.0, along with the server relay, since the server image workflow checks both.
 
 Why: The popup closed before it could be read, a phone stayed on the old town after "Use my location", and Now showed a winter storm warning twice. A review of the app for those turned up the rest.
 

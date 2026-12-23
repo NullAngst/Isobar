@@ -2,6 +2,13 @@
 
 Format: [Better Changelogs](https://github.com/NullAngst/Better_Changelogs)
 
+## 2026.12.23 - v2.1.0 - Version bump
+
+* No relay changes. The relay version moves to 2.1.0 to match the app, since the server image workflow checks the tag against both.
+* This file moved from changes.md to CHANGELOG.md, in the Better Changelogs format.
+
+Why: The app's 2.1.0 release couldn't build its server images while the relay still said 2.0.0.
+
 ## 2026.12.17 - v2.0.0 - Speed, memory and hardening
 
 * A forecast for a new place no longer holds the app past its 5 second wait. The relay waits up to 4 seconds on the local Open-Meteo, then answers with the cached copy if it has one, or a 503 so the app moves straight on, while the fetch finishes in the background for the next request.
